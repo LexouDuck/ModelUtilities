@@ -20,6 +20,9 @@ import bpy
 CLEAR_STARTUP_SCENE = True
 # Rename the scene after the (first) imported file.
 NAME_SCENE_AFTER_FILE = True
+# Scene custom property that records the (first) imported file, e.g. for the TMR Icons add-on, which
+# saves the icons of models without texture files (like .glb) next to it, named after the scene.
+IMPORTED_FROM = "imported_from"
 
 # extension -> importer operators to try, in order (the first one that exists is used)
 KNOWN_IMPORTERS = {
@@ -119,8 +122,8 @@ def clear_scene():
 
 
 def import_files(paths):
-    """Import the files; returns (imported objects, error messages)."""
-    errors, imported = [], []
+    """Import the files; returns (imported objects, imported files, error messages)."""
+    errors, imported, imported_files = [], [], []
     for path in paths:
         name = os.path.basename(path)
         ext = os.path.splitext(path)[1].lower()
@@ -141,7 +144,8 @@ def import_files(paths):
             errors.append(f"{name}: import was cancelled")
             continue
         imported += [ob for ob in bpy.data.objects if ob not in before]
-    return imported, errors
+        imported_files.append(path)
+    return imported, imported_files, errors
 
 
 def frame_imported(imported):
@@ -174,9 +178,11 @@ def show_errors(window, errors):
 def open_files(paths, window):
     if CLEAR_STARTUP_SCENE:
         clear_scene()
-    imported, errors = import_files(paths)
-    if NAME_SCENE_AFTER_FILE and paths:
-        bpy.context.scene.name = os.path.splitext(os.path.basename(paths[0]))[0]
+    imported, imported_files, errors = import_files(paths)
+    if imported_files:
+        bpy.context.scene[IMPORTED_FROM] = imported_files[0]
+        if NAME_SCENE_AFTER_FILE:
+            bpy.context.scene.name = os.path.splitext(os.path.basename(imported_files[0]))[0]
     for line in errors:
         print("blender_open_model:", line, file=sys.stderr)
     if window is not None:

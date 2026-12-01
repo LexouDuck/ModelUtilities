@@ -90,11 +90,26 @@ Buildings/Melee/Protoss/Pylon_icon-small.png    <- Small
 Buildings/Melee/Protoss/Pylon_icon-large.png    <- Large
 ```
 
+**Models without texture files** (e.g. a `.glb`, which has its textures inside it) **and no saved `.blend`**:
+the icons are named after the **scene** instead, and saved next to the imported model file:
+
+```
+Ripped/Mario Kart DS/pylon.glb                  (scene "pylon")
+Ripped/Mario Kart DS/pylon_icon-small.png       <- Small
+Ripped/Mario Kart DS/pylon_icon-large.png       <- Large
+```
+
+The scene is named after the file when it was opened by double-clicking (see [Open model files with a double-click](#open-model-files-with-a-double-click-linux));
+rename it (top-right of the window) to name the icons differently. If the scene still has Blender's default name "Scene",
+the model file's name is used.
+The imported file is known when it was opened by double-clicking, or imported with **File › Import** during this session.
+Otherwise, a file browser asks where to save the first icon, and the other one goes to the same place.
+
 An existing icon is overwritten.
 
 ### Installing it (once)
 
-Locate the extension zip file `tmr_icons-1.1.0.zip` in this folder.
+Locate the extension zip file `tmr_icons-1.2.0.zip` in this folder.
 
 Then, in Blender: **Edit › Preferences › Get Extensions**, click the **⌄** menu in the top-right corner,
 choose **Install from Disk…** and pick the zip. (Dragging the zip onto the Blender window does the same.)
@@ -167,6 +182,8 @@ To undo it: `./blender/open_models/install_linux.sh --uninstall`.
 
 * `blender_open_model.py` is run by Blender at startup (`blender --python blender_open_model.py -- model.glb ...`):
   it picks the importer for each file's extension, and imports the files with the importer's default settings.
+  It names the scene after the (first) file, and records that file on the scene (custom property `imported_from`),
+  so that TMR Icons can save the icons of a `.glb` next to it.
   Any importer works, including ones added by add-ons / extensions.
   The two settings at the top of the script (`CLEAR_STARTUP_SCENE`, `NAME_SCENE_AFTER_FILE`) can be changed in the
   installed copy, `~/.local/share/blender-open-model/blender_open_model.py`.

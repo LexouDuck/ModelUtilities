@@ -14,6 +14,16 @@ as a PNG named after the model folder:
 The icons are written next to the model folder (not inside it), so they don't end up in the
 submission zip.
 
+When there is no texture file and no saved .blend (e.g. an imported .glb, whose textures are inside
+it), the icons are named after the scene instead, and saved next to the imported model file:
+
+    <...>/Pylon/pylon.glb   (scene "pylon")
+    -> <...>/Pylon/pylon_icon-small.png
+
+The imported file is known when it was opened with blender/open_models (double-click), or imported
+with File > Import in this session. Otherwise, a file browser asks where to save the first icon
+(the next ones go to the same place).
+
 Buttons: 3D Viewport header ("Small" / "Large"), the sidebar "TMR" tab (N key), the View menu,
 and the operator search (F3: "TMR icon").
 """
@@ -151,9 +161,41 @@ def first_texture_path(context):
     return None
 
 
+# scene custom properties
+IMPORTED_FROM = "imported_from"   # the model file the scene was imported from (set by blender/open_models)
+ICON_BASE = "tmr_icon_base"       # icon path chosen in the file browser, without its suffix
+
+
+def imported_model_path(context):
+    """The model file the scene was imported from: recorded by blender/open_models when the file was
+    opened with a double-click, or else the last File > Import of this session (operator history)."""
+    path = context.scene.get(IMPORTED_FROM)
+    if isinstance(path, str) and os.path.isfile(path):
+        return path
+    for op in reversed(context.window_manager.operators):
+        if "import" not in op.bl_idname.lower():
+            continue
+        path = getattr(op.properties, "filepath", "")
+        if isinstance(path, str) and path and os.path.isfile(path):
+            return path
+    return None
+
+
+def scene_icon_name(context, model_path=None):
+    """The scene's name, usable as a file name. If the scene still has Blender's default name,
+    the imported model file's name is used instead."""
+    name = context.scene.name
+    if model_path and name == "Scene":
+        name = os.path.splitext(os.path.basename(model_path))[0]
+    name = name.strip().replace("/", "_").replace("\\", "_").replace("\0", "")
+    return name or "icon"
+
+
 def icon_path(context, suffix, name_from='TEXTURE'):
     """'<model folder><suffix>', next to the model folder, as the Maya scripts did:
-    the model folder is the folder of the first texture (or of the .blend file)."""
+    the model folder is the folder of the first texture (or of the .blend file).
+    Without either: '<scene name><suffix>', next to the imported model file (or where the user chose
+    to save an icon before). None if none of these is known."""
     candidates = []
     tex = first_texture_path(context)
     blend = bpy.data.filepath
@@ -168,6 +210,13 @@ def icon_path(context, suffix, name_from='TEXTURE'):
         if os.path.dirname(folder) == folder:  # a filesystem root: no folder name to use
             continue
         return folder + suffix
+    base = context.scene.get(ICON_BASE)
+    if isinstance(base, str) and base and os.path.isdir(os.path.dirname(base)):
+        return base + suffix
+    model = imported_model_path(context)
+    if model:
+        folder = os.path.dirname(os.path.abspath(model))
+        return os.path.join(folder, scene_icon_name(context, model) + suffix)
     return None
 
 
@@ -392,6 +441,9 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
         name="Size",
         items=[(k, v[0], v[1]) for k, v in SIZES.items()],
         default='SMALL')
+    # set by the file browser, when the icon's location can't be worked out
+    filepath: StringProperty(subtype='FILE_PATH', options={'HIDDEN', 'SKIP_SAVE'})
+    filter_glob: StringProperty(default="*.png", options={'HIDDEN', 'SKIP_SAVE'})
 
     @classmethod
     def poll(cls, context):
@@ -404,9 +456,20 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
             return cls.bl_description
         w, h, suffix = size_settings(prefs, properties.size)
         path = icon_path(context, suffix, prefs.name_from)
-        where = path if path else "(save the .blend file or load textures first)"
+        where = path if path else "(asks where to save it)"
         return (f"Save the current 3D Viewport as a {w}x{h} PNG "
                 f"({SIZES[properties.size][1].lower()}).\nSaves to: {where}")
+
+    def invoke(self, context, event):
+        prefs = get_prefs(context)
+        if prefs is not None and not self.filepath:
+            w, h, suffix = size_settings(prefs, self.size)
+            if icon_path(context, suffix, prefs.name_from) is None:
+                # nothing to name the icon after nor to put it next to: ask where to save it
+                self.filepath = scene_icon_name(context) + suffix
+                context.window_manager.fileselect_add(self)
+                return {'RUNNING_MODAL'}
+        return self.execute(context)
 
     def execute(self, context):
         prefs = get_prefs(context)
@@ -414,10 +477,18 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
             self.report({'ERROR'}, "TMR Icons add-on preferences not found")
             return {'CANCELLED'}
         w, h, suffix = size_settings(prefs, self.size)
-        path = icon_path(context, suffix, prefs.name_from)
+        if self.filepath:
+            path = bpy.path.abspath(self.filepath)
+            if not path.lower().endswith(".png"):
+                path += ".png"
+            # remember it, so that the other icon size goes to the same place without asking
+            base = path[:-len(suffix)] if path.endswith(suffix) else os.path.splitext(path)[0]
+            context.scene[ICON_BASE] = base
+        else:
+            path = icon_path(context, suffix, prefs.name_from)
         if path is None:
-            self.report({'ERROR'}, "Can't name the icon: the model has no texture files "
-                                   "and the .blend file is not saved")
+            self.report({'ERROR'}, "Can't name the icon: the model has no texture files, "
+                                   "the .blend file is not saved, and the imported file is unknown")
             return {'CANCELLED'}
         err = render_viewport_png(context, path, w, h, prefs.transparent, prefs.keep_glows,
                                   prefs.fit)
@@ -482,7 +553,8 @@ class TMRICONS_PT_panel(bpy.types.Panel):
             for suffix in (prefs.small_suffix, prefs.large_suffix):
                 col.label(text=os.path.basename(path) + suffix, icon='FILE_IMAGE')
         else:
-            col.label(text="(no texture / unsaved .blend)", icon='ERROR')
+            col.label(text="(asks where to save: no texture,", icon='QUESTION')
+            col.label(text=" unsaved .blend, unknown imported file)")
         col = layout.column(align=True)
         col.prop(prefs, "transparent")
         sub = col.row()
