@@ -135,3 +135,52 @@ Additive glows over an empty background (for example halo effects or such) add l
 so on a transparent background they would vanish from the PNG.
 To this end, the **Keep Glows** option (on by default, in the sidebar and the preferences) turns their brightness into opacity:
 over a black background the icon looks exactly like the viewport, and over a lighter one the glow still shows.
+
+---
+
+## Open model files with a double-click (Linux)
+
+`open_models/` makes double-clicking a **.glb / .gltf / .dae / .obj** file open it in Blender, imported into a new
+empty scene (the startup file's cube, camera and light are removed) and framed in the viewport, just like opening a `.blend`.
+`.fbx`, `.stl` and `.ply` files get it too (or in their **Open With** menu, if another app is already set for them).
+Selecting several files and opening them imports them all into the same scene.
+
+It works with any Linux file manager (COSMIC Files, GNOME Files, Dolphin, Thunar, Nemo...) and any Blender install
+(a blender.org download, the Flatpak from Flathub / the Pop!_Shop, or a distribution package). It only changes your own
+user account; nothing needs `sudo`.
+
+### Installing it (once)
+
+In a terminal, from this repository:
+
+```sh
+./blender/open_models/install_linux.sh
+```
+
+It finds Blender by itself: the `blender` command, then the Flatpak, then the newest blender.org download unpacked in your
+home folder (`~/blender-*/`) or `/opt`. To use another one: `./blender/open_models/install_linux.sh --blender /path/to/blender`
+(run it again the same way after installing a new Blender version somewhere else).
+
+To undo it: `./blender/open_models/install_linux.sh --uninstall`.
+
+### How it works
+
+* `blender_open_model.py` is run by Blender at startup (`blender --python blender_open_model.py -- model.glb ...`):
+  it picks the importer for each file's extension, and imports the files with the importer's default settings.
+  Any importer works, including ones added by add-ons / extensions.
+  The two settings at the top of the script (`CLEAR_STARTUP_SCENE`, `NAME_SCENE_AFTER_FILE`) can be changed in the
+  installed copy, `~/.local/share/blender-open-model/blender_open_model.py`.
+* The installer copies it there, and adds:
+  * a **Blender (Import Model)** application (`~/.local/share/applications/blender-open-model.desktop`), which runs it,
+  * the file types that Linux doesn't know or confuses (`~/.local/share/mime/packages/blender-open-model.xml`):
+    `.dae` isn't in the system's list of file types at all, and `.obj` is also the extension of old TGIF drawings,
+  * and sets the application as the default for those file types (`~/.config/mimeapps.list`, with `xdg-mime`).
+
+### Collada (.dae) in Blender 5
+
+Blender 5.0 removed its built-in Collada importer. With Blender 5, `.dae` files need a Collada importer extension
+(for example [AssetKit](https://github.com/recp/assetkit-blender)), or Blender 4.5 (`--blender ~/blender-4.5.../blender`).
+Once an importer is installed, double-clicking uses it automatically; until then, Blender shows a message saying so.
+
+> Inside Blender, files can also be imported by dragging them from the file manager onto the 3D Viewport
+> (Blender 4.2 and newer, for most formats).
