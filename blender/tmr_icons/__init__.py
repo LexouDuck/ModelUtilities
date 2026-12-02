@@ -73,6 +73,19 @@ class TMRICONS_Preferences(bpy.types.AddonPreferences):
         description="On a transparent background, keep additive glows that aren't over the model "
                     "(halos, beams...) by turning their brightness into opacity. Without this they "
                     "vanish from the PNG, since they add light but have no opacity")
+    antialiasing: EnumProperty(
+        name="Icon Anti-Aliasing",
+        items=[
+            ('NONE', "None (Sharp Pixels)",
+             "No anti-aliasing: each pixel is a single sample, so edges and pixel-art textures stay "
+             "sharp. (For Solid / Wireframe: like 'No Anti-Aliasing' in Preferences > Viewport. "
+             "For Material Preview / Rendered with EEVEE: 1 sample)"),
+            ('VIEWPORT', "Same as Viewport",
+             "Blender's own anti-aliasing for viewport renders: Preferences > Viewport > Anti-Aliasing "
+             "for Solid / Wireframe, but the scene's EEVEE viewport samples (Render Properties > "
+             "Sampling, 16 by default) for Material Preview / Rendered, which smooth small icons a lot"),
+        ],
+        default='NONE')
     name_from: EnumProperty(
         name="Name Icons After",
         items=[
@@ -124,6 +137,7 @@ class TMRICONS_Preferences(bpy.types.AddonPreferences):
         row.active = self.transparent
         row.prop(self, "keep_glows")
         layout.prop(self, "fit")
+        layout.prop(self, "antialiasing")
         layout.prop(self, "name_from")
         layout.prop(self, "file_names")
         layout.prop(self, "show_header_buttons")
@@ -396,8 +410,22 @@ def fit_view(saved, scene, space, region, width, height, fit):
         saved.set(space, "lens", space.lens * ratio)
 
 
+def disable_antialiasing(saved, context, scene):
+    """Temporarily render without anti-aliasing, for every shading mode:
+    - Solid / Wireframe (Workbench): viewport renders use the Preferences' viewport anti-aliasing,
+      like the viewport itself;
+    - Rendered with the Workbench engine: the scene's viewport anti-aliasing;
+    - Material Preview / Rendered with EEVEE: viewport renders use the scene's viewport samples (16 by
+      default), each jittered within the pixel and blended with a 1.5 px filter; with 1 sample there
+      is no jitter, and EEVEE turns the filter off.
+    (Cycles is left as it is: it needs its samples to converge.)"""
+    saved.set(context.preferences.system, "viewport_aa", 'OFF')
+    saved.set(scene.display, "viewport_aa", 'OFF')
+    saved.set(scene.eevee, "taa_samples", 1)
+
+
 def render_viewport_png(context, filepath, width, height, transparent=True, keep_glows=True,
-                        fit='HEIGHT'):
+                        fit='HEIGHT', antialiasing='VIEWPORT'):
     """Viewport-render the 3D View at width x height and save a PNG to filepath.
     Returns None on success, or an error message."""
     window, area, region = find_view3d(context)
@@ -416,7 +444,10 @@ def render_viewport_png(context, filepath, width, height, transparent=True, keep
     os.remove(tmp)
 
     saved = _Saved()
+    prefs_were_dirty = context.preferences.is_dirty
     try:
+        if antialiasing == 'NONE':
+            disable_antialiasing(saved, context, scene)
         # same height (or width) as the viewport
         fit_view(saved, scene, space, region, width, height, fit)
         # exact size, no scaling / cropping / stamping
@@ -454,6 +485,12 @@ def render_viewport_png(context, filepath, width, height, transparent=True, keep
         return str(ex).strip() or ex.__class__.__name__
     finally:
         saved.restore()
+        # the preferences were only changed temporarily: don't mark them as needing to be saved
+        if not prefs_were_dirty and context.preferences.is_dirty:
+            try:
+                context.preferences.is_dirty = False
+            except (AttributeError, TypeError):
+                pass
         if os.path.exists(tmp):
             try:
                 os.remove(tmp)
@@ -531,7 +568,7 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
                                    "the .blend file is not saved, and the imported file is unknown")
             return {'CANCELLED'}
         err = render_viewport_png(context, path, w, h, prefs.transparent, prefs.keep_glows,
-                                  prefs.fit)
+                                  prefs.fit, prefs.antialiasing)
         if err:
             self.report({'ERROR'}, f"Icon not saved: {err}")
             return {'CANCELLED'}
@@ -601,6 +638,7 @@ class TMRICONS_PT_panel(bpy.types.Panel):
         sub.active = prefs.transparent
         sub.prop(prefs, "keep_glows")
         col.prop(prefs, "fit", text="Fit")
+        col.prop(prefs, "antialiasing", text="Anti-Aliasing")
         col.prop(prefs, "file_names", text="Names")
         col.prop(prefs, "show_header_buttons", text="Header Buttons")
         layout.label(text=f"Small {prefs.small_width}x{prefs.small_height}, "

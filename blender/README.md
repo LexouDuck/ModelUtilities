@@ -117,11 +117,19 @@ Buildings/Melee/Protoss/Pylon/icon-large.png     <- Large
 
 (The names are the suffixes set in the preferences, without their leading `_`.)
 
+**Anti-aliasing**: icons are rendered **without anti-aliasing** by default (**Icon Anti-Aliasing**: *None (Sharp Pixels)*),
+so edges and pixel-art textures stay as crisp as in the viewport. Blender's own viewport renders anti-alias
+**Material Preview** with the scene's EEVEE viewport samples (Render Properties › Sampling, 16 by default) and a
+1.5 px filter, ignoring *Preferences › Viewport › Anti-Aliasing*, which blurs small icons a lot; choose
+*Same as Viewport* (sidebar **TMR** tab, or the add-on's preferences) to get that back.
+For **Solid** view, the icon matches the viewport either way, including its object outline (Viewport Shading › Outline).
+Cycles (Rendered view) is left as it is.
+
 An existing icon is overwritten.
 
 ### Installing it (once)
 
-Locate the extension zip file `tmr_icons-1.3.0.zip` in this folder.
+Locate the extension zip file `tmr_icons-1.4.0.zip` in this folder.
 
 Then, in Blender: **Edit › Preferences › Get Extensions**, click the **⌄** menu in the top-right corner,
 choose **Install from Disk…** and pick the zip. (Dragging the zip onto the Blender window does the same.)
