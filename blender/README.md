@@ -105,11 +105,23 @@ the model file's name is used.
 The imported file is known when it was opened by double-clicking, or imported with **File › Import** during this session.
 Otherwise, a file browser asks where to save the first icon, and the other one goes to the same place.
 
+**Plain file names**: set **Icon File Names** to *icon-small.png* (in the sidebar's **TMR** tab, or the add-on's preferences)
+to save the icons **inside** the model's folder instead (the folder of the texture / `.blend` / imported model file),
+named simply `icon-small.png` and `icon-large.png`:
+
+```
+Buildings/Melee/Protoss/Pylon/Pylon_Diffuse.png
+Buildings/Melee/Protoss/Pylon/icon-small.png     <- Small
+Buildings/Melee/Protoss/Pylon/icon-large.png     <- Large
+```
+
+(The names are the suffixes set in the preferences, without their leading `_`.)
+
 An existing icon is overwritten.
 
 ### Installing it (once)
 
-Locate the extension zip file `tmr_icons-1.2.0.zip` in this folder.
+Locate the extension zip file `tmr_icons-1.3.0.zip` in this folder.
 
 Then, in Blender: **Edit › Preferences › Get Extensions**, click the **⌄** menu in the top-right corner,
 choose **Install from Disk…** and pick the zip. (Dragging the zip onto the Blender window does the same.)

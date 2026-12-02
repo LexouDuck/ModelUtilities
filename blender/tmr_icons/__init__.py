@@ -24,6 +24,14 @@ The imported file is known when it was opened with blender/open_models (double-c
 with File > Import in this session. Otherwise, a file browser asks where to save the first icon
 (the next ones go to the same place).
 
+With the "Icon File Names" preference set to "icon-small.png", the icons are instead saved inside the
+model's folder (the same folder as the texture / .blend / imported model file), named simply after
+the suffixes, without their leading "_":
+
+    <...>/Pylon/Pylon_Diffuse.png
+    -> <...>/Pylon/icon-small.png
+    -> <...>/Pylon/icon-large.png
+
 Buttons: 3D Viewport header ("Small" / "Large"), the sidebar "TMR" tab (N key), the View menu,
 and the operator search (F3: "TMR icon").
 """
@@ -75,6 +83,17 @@ class TMRICONS_Preferences(bpy.types.AddonPreferences):
              "Folder of the saved .blend file (falls back to the texture folder)"),
         ],
         default='TEXTURE')
+    file_names: EnumProperty(
+        name="Icon File Names",
+        items=[
+            ('MODEL', "Named After Model",
+             "'<model folder>_icon-small.png', next to the model folder "
+             "(or '<scene>_icon-small.png', next to an imported model file without texture files)"),
+            ('SIMPLE', "icon-small.png",
+             "'icon-small.png' / 'icon-large.png' (the suffixes, without their leading '_'), "
+             "inside the model's folder"),
+        ],
+        default='MODEL')
     fit: EnumProperty(
         name="Fit Icon To",
         items=[
@@ -106,6 +125,7 @@ class TMRICONS_Preferences(bpy.types.AddonPreferences):
         row.prop(self, "keep_glows")
         layout.prop(self, "fit")
         layout.prop(self, "name_from")
+        layout.prop(self, "file_names")
         layout.prop(self, "show_header_buttons")
 
 
@@ -191,11 +211,17 @@ def scene_icon_name(context, model_path=None):
     return name or "icon"
 
 
-def icon_path(context, suffix, name_from='TEXTURE'):
+def simple_name(suffix):
+    """'_icon-small.png' -> 'icon-small.png'"""
+    return suffix.lstrip("_-. ") or suffix
+
+
+def icon_path(context, suffix, name_from='TEXTURE', simple=False):
     """'<model folder><suffix>', next to the model folder, as the Maya scripts did:
     the model folder is the folder of the first texture (or of the .blend file).
     Without either: '<scene name><suffix>', next to the imported model file (or where the user chose
-    to save an icon before). None if none of these is known."""
+    to save an icon before). None if none of these is known.
+    simple: '<simple_name(suffix)>' inside that same folder instead (e.g. '<model folder>/icon-small.png')."""
     candidates = []
     tex = first_texture_path(context)
     blend = bpy.data.filepath
@@ -209,15 +235,21 @@ def icon_path(context, suffix, name_from='TEXTURE'):
         folder = os.path.dirname(os.path.abspath(path))
         if os.path.dirname(folder) == folder:  # a filesystem root: no folder name to use
             continue
-        return folder + suffix
+        return os.path.join(folder, simple_name(suffix)) if simple else folder + suffix
     base = context.scene.get(ICON_BASE)
     if isinstance(base, str) and base and os.path.isdir(os.path.dirname(base)):
-        return base + suffix
+        return os.path.join(os.path.dirname(base), simple_name(suffix)) if simple else base + suffix
     model = imported_model_path(context)
     if model:
         folder = os.path.dirname(os.path.abspath(model))
-        return os.path.join(folder, scene_icon_name(context, model) + suffix)
+        return os.path.join(folder, simple_name(suffix) if simple else scene_icon_name(context, model) + suffix)
     return None
+
+
+def icon_path_for(context, prefs, size):
+    """The icon file for a size ('SMALL' / 'LARGE'), following the preferences."""
+    suffix = size_settings(prefs, size)[2]
+    return icon_path(context, suffix, prefs.name_from, prefs.file_names == 'SIMPLE')
 
 
 # --------------------------------------------------------------------------- rendering
@@ -455,7 +487,7 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
         if prefs is None:
             return cls.bl_description
         w, h, suffix = size_settings(prefs, properties.size)
-        path = icon_path(context, suffix, prefs.name_from)
+        path = icon_path_for(context, prefs, properties.size)
         where = path if path else "(asks where to save it)"
         return (f"Save the current 3D Viewport as a {w}x{h} PNG "
                 f"({SIZES[properties.size][1].lower()}).\nSaves to: {where}")
@@ -464,9 +496,12 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
         prefs = get_prefs(context)
         if prefs is not None and not self.filepath:
             w, h, suffix = size_settings(prefs, self.size)
-            if icon_path(context, suffix, prefs.name_from) is None:
+            if icon_path_for(context, prefs, self.size) is None:
                 # nothing to name the icon after nor to put it next to: ask where to save it
-                self.filepath = scene_icon_name(context) + suffix
+                if prefs.file_names == 'SIMPLE':
+                    self.filepath = simple_name(suffix)
+                else:
+                    self.filepath = scene_icon_name(context) + suffix
                 context.window_manager.fileselect_add(self)
                 return {'RUNNING_MODAL'}
         return self.execute(context)
@@ -482,10 +517,15 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
             if not path.lower().endswith(".png"):
                 path += ".png"
             # remember it, so that the other icon size goes to the same place without asking
-            base = path[:-len(suffix)] if path.endswith(suffix) else os.path.splitext(path)[0]
+            if path.endswith(suffix):
+                base = path[:-len(suffix)]
+            elif os.path.basename(path) == simple_name(suffix):   # 'icon-small.png': keep the folder
+                base = os.path.join(os.path.dirname(path), scene_icon_name(context))
+            else:
+                base = os.path.splitext(path)[0]
             context.scene[ICON_BASE] = base
         else:
-            path = icon_path(context, suffix, prefs.name_from)
+            path = icon_path_for(context, prefs, self.size)
         if path is None:
             self.report({'ERROR'}, "Can't name the icon: the model has no texture files, "
                                    "the .blend file is not saved, and the imported file is unknown")
@@ -544,14 +584,14 @@ class TMRICONS_PT_panel(bpy.types.Panel):
         draw_buttons(col)
         if prefs is None:
             return
-        path = icon_path(context, "", prefs.name_from)
+        paths = [icon_path_for(context, prefs, size) for size in ('SMALL', 'LARGE')]
         box = layout.box()
         col = box.column(align=True)
         col.label(text="Saves in:")
-        if path:
-            col.label(text=os.path.dirname(path), icon='FILE_FOLDER')
-            for suffix in (prefs.small_suffix, prefs.large_suffix):
-                col.label(text=os.path.basename(path) + suffix, icon='FILE_IMAGE')
+        if paths[0]:
+            col.label(text=os.path.dirname(paths[0]), icon='FILE_FOLDER')
+            for path in paths:
+                col.label(text=os.path.basename(path), icon='FILE_IMAGE')
         else:
             col.label(text="(asks where to save: no texture,", icon='QUESTION')
             col.label(text=" unsaved .blend, unknown imported file)")
@@ -561,6 +601,7 @@ class TMRICONS_PT_panel(bpy.types.Panel):
         sub.active = prefs.transparent
         sub.prop(prefs, "keep_glows")
         col.prop(prefs, "fit", text="Fit")
+        col.prop(prefs, "file_names", text="Names")
         col.prop(prefs, "show_header_buttons", text="Header Buttons")
         layout.label(text=f"Small {prefs.small_width}x{prefs.small_height}, "
                           f"Large {prefs.large_width}x{prefs.large_height}")
