@@ -1,0 +1,112 @@
+# Comparing models: objdiff, daediff, fbxdiff, gltfdiff, modeldiff
+
+What differs between 3D model files: two versions of a rip, a model and its variants, a model and
+what it became after a conversion or a re-export... read straight from the files. Like
+[SC2rip's `m3diff.py`](https://github.com/LexouDuck/SC2rip/blob/master/tools/m3diff.py), for:
+
+| Script        | Reads                                                                  |
+|---------------|------------------------------------------------------------------------|
+| `objdiff.py`  | Wavefront `.obj` (with the `.mtl` material libraries it uses), or `.mtl` files alone |
+| `daediff.py`  | COLLADA `.dae` (1.4 and 1.5)                                           |
+| `fbxdiff.py`  | Autodesk `.fbx`: binary (6.x / 7.x, including 7.5+) and ASCII          |
+| `gltfdiff.py` | glTF 2.0 `.gltf` (embedded or external buffers) and `.glb`             |
+| `modeldiff.py`| all of the above, even mixed: e.g. a `.dae` rip and the `.glb` it was converted to |
+
+Only Python 3.8 or newer is needed: no Blender, nothing to install.
+
+```sh
+python tools/gltfdiff.py Pylon.glb PylonEx1.glb PylonEx2.glb     # each vs the first
+python tools/modeldiff.py Pylon.dae Pylon.glb                     # a conversion vs its source
+python tools/modeldiff.py --dirs rips_v1 rips_v2 --out changes.txt
+```
+
+`--dirs OLD NEW` pairs the files of the 2 folders by their path inside them; a file that has no
+counterpart is paired with the file of the same name with another extension, if there is one (so a
+folder of `.dae` rips can be compared with the folder of their `.glb` conversions), and the files
+left over are listed at the end. `--out FILE` writes the report to a file; `--limit N` lists at most
+N changed meshes / nodes per comparison (12 by default).
+
+## What is compared
+
+- **file**: format and version, generator (the program that wrote it), unit, up axis, frame rate,
+  glTF extensions
+- **geometry**: vertex positions, triangles and meshes; if their numbers are the same, how many
+  vertices moved and by how much; the size
+- **each mesh** (matched by object / node name): vertices and triangles (or how many vertices moved),
+  faces, normals / UV maps / vertex colors / tangents added or removed, materials, skinning, morph
+  targets (shape keys)
+- **scene nodes**: added / removed, transforms changed, parent changed
+- **bones**: added / removed, or reordered
+- **animations**: added / removed, changed length, changed number of animated channels, and edited
+  keyframes (same length and channels, but different keys)
+- **materials**: added / removed, and each property: shading model, color, opacity / alpha mode,
+  emissive, specular... and the texture of each slot (color map, normal map...), with its filtering
+  and wrapping when the format has them (e.g. `skin.png [nearest, mirror]`)
+- **textures**: image files added / removed (or embedded images, with their size)
+- **cameras, lights**, and for OBJ: lines, points, curves
+
+Example: a model and an edited copy of it:
+
+```
+variant.glb  vs  base.glb
+  geometry: 41 -> 57 vertex positions, 74 -> 106 triangles, 2 -> 2 meshes
+  size: 2 x 3.5 x 2 -> 2.05 x 3.5 x 2
+  ~ mesh "Body": 30 vertices moved (up to 0.05)
+  ~ mesh "Hat": 32 -> 66 vertices, 14 -> 46 triangles; materials Metal -> Metal, Glow
+  + nodes: Jaw
+  bones: 3 -> 4
+  + bones: Jaw
+  + animations: Run
+  ~ animation lengths: Walk 1.62s->2.04s
+  ~ animated channels: Idle 9->12, Walk 9->12
+  + materials: Glow
+  ~ material "Skin": color map: skin (embedded image/png, 252 B) [nearest] -> skin2 (embedded image/png, 252 B) [linear]
+  + textures: skin2 (embedded image/png, 252 B)
+  - textures: skin (embedded image/png, 252 B)
+```
+
+Lines starting with `+` are things that were added, `-` removed, `~` changed. Two identical files
+give `geometry: identical shape (...)` and nothing else.
+
+## Comparing files of different formats
+
+Each format stores things its own way, so files of different formats are compared on what both can
+express:
+
+- material properties have the same names in every format (`color`, `color map`, `opacity`,
+  `emissive`, `normal map`...), and only the properties that both files have are compared;
+  textures are matched by name, without extension (`skin.png` = an embedded image named `skin`)
+- meshes are compared by their numbers of vertex positions and triangles, not by vertex positions
+  and node transforms (formats differ in axes, units, and in what they apply to the vertices)
+- OBJ files have no scene nodes, bones, animations, cameras or lights: those aren't compared
+
+What remains are the real differences, e.g. what an exporter dropped:
+
+```
+base.glb  vs  base.dae
+  format: COLLADA 1.4.1 -> glTF 2.0 (.glb)
+  ~ generator: Blender 4.2.0 ... -> Khronos glTF Blender I/O v4.2.57
+  geometry: same counts (41 vertex positions, 74 triangles), stored differently
+  ~ mesh "Hat": 0 -> 1 morph targets
+  - nodes: Camera, Point
+  + animations: Idle, Walk
+  cameras: 1 -> 0
+  lights: 1 -> 0
+```
+
+## Notes
+
+- Vertex counts are as each format stores them: glTF (and the GPU) needs a separate vertex wherever
+  a normal or UV differs, so a glTF mesh usually has more vertices than the same mesh in OBJ or FBX.
+  "Vertex positions" counts the distinct positions, which is the same in every format.
+- Triangles count polygons as triangles (a quad = 2), as stored: importers may drop degenerate ones.
+- COLLADA: the animations are listed per animation clip if the file has clips, otherwise as one
+  `(scene animation)`.
+- A file that can't be read (damaged, or not valid) is reported as such, and the others are still
+  compared.
+
+Tested on files exported by Blender in every format, and on the test models of the
+[assimp](https://github.com/assimp/assimp) project (over 170 files, from the FBX SDK, Maya, 3ds Max,
+Cinema 4D, LightWave, MilkShape 3D, Unity, Sketchfab, COLLADA2GLTF, Blender...): the triangle counts
+match Blender's importers', and the ASCII and binary FBX versions of the same models give the same
+results.
