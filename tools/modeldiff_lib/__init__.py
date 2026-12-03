@@ -193,7 +193,8 @@ def _unique_positions(positions, quantum):
 
 def _list(items, limit):
     items = list(items)
-    return ', '.join(items[:limit]) + (f' (+{len(items) - limit} more)' if len(items) > limit else '')
+    indent = "      "
+    return f'\n{indent}' + f'\n{indent}'.join(items[:limit]) + (f'\n{indent}(+{len(items) - limit} more)' if len(items) > limit else '')
 
 
 def _set_diff(label, a, b, out, limit=40):
