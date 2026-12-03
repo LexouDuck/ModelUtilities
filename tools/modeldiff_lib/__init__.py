@@ -644,6 +644,8 @@ RESET = '\033[0m'
 def colorize(entry):
     """Color a report entry ('  + meshes: ...', possibly followed by indented lines) by its first sign;
     each line separately, so that pagers (less -R) and copy-paste keep working."""
+    if entry.startswith(('--- ', '+++ ')):    # header: the base file, then the file compared with it
+        return COLORS[entry[0]] + entry + RESET
     sign = entry[2:3]
     if entry.startswith('  ') and sign in COLORS and entry[3:4] == ' ':
         return '\n'.join(COLORS[sign] + line + RESET if line else line for line in entry.split('\n'))
@@ -674,6 +676,9 @@ colors, transparency, textures of each slot and their filtering / wrapping); tex
 images); cameras and lights. Renamed parts are recognized (by how their names changed, or by their
 content) and compared as such. --dirs pairs files by relative path, else by name with another
 extension (e.g. a .dae and the .glb it was converted to), else by similar names.
+
+Each report starts with the base file (---) and the file compared with it (+++); then '+' is what
+was added in the latter, '-' what it lacks, '~' what changed (shown as base -> other).
 """
     ap = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('files', nargs='*', help='base file, then the files to compare with it')
@@ -688,12 +693,9 @@ extension (e.g. a .dae and the .glb it was converted to), else by similar names.
     lines = []
     if args.dirs:
         pairs, only_old, only_new = pair_dirs(args.dirs[0], args.dirs[1], exts)
-        rel_old = lambda p: os.path.relpath(p, args.dirs[0])
-        rel_new = lambda p: os.path.relpath(p, args.dirs[1])
     elif len(args.files) >= 2:
         pairs = [(args.files[0], v) for v in args.files[1:]]
         only_old = only_new = []
-        rel_old = rel_new = lambda p: p
     else:
         ap.error('give a base file and the files to compare with it, or --dirs OLD NEW')
     for p in args.files:
@@ -710,9 +712,9 @@ extension (e.g. a .dae and the .glb it was converted to), else by similar names.
         return cache[p]
 
     for base, var in pairs:
-        lines.append(f'{rel_new(var)}  vs  {rel_old(base)}')
+        lines += [f'--- {base}', f'+++ {var}']
         a, b = get(base), get(var)
-        for m, p, shown in ((a, base, rel_old(base)), (b, var, rel_new(var))):
+        for m, shown in ((a, base), (b, var)):
             if isinstance(m, Exception):
                 lines.append(f'  ! cannot read {shown}: {type(m).__name__}: {m}')
             else:

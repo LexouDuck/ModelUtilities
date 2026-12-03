@@ -57,25 +57,33 @@ report or writing it with `--out` gives plain text, unless `--color always` is g
 Example: a model and an edited copy of it:
 
 ```
-variant.glb  vs  base.glb
+--- base.glb
++++ variant.glb
+  ~ renamed texture: skin (embedded image/png, 252 B) -> skin2 (embedded image/png, 252 B)
   geometry: 41 -> 57 vertex positions, 74 -> 106 triangles, 2 -> 2 meshes
   size: 2 x 3.5 x 2 -> 2.05 x 3.5 x 2
   ~ mesh "Body": 30 vertices moved (up to 0.05)
   ~ mesh "Hat": 32 -> 66 vertices, 14 -> 46 triangles; materials Metal -> Metal, Glow
-  + nodes: Jaw
+  + nodes:
+      Jaw
   bones: 3 -> 4
-  + bones: Jaw
-  + animations: Run
-  ~ animation lengths: Walk 1.62s->2.04s
-  ~ animated channels: Idle 9->12, Walk 9->12
-  + materials: Glow
+  + bones:
+      Jaw
+  + animations:
+      Run
+  ~ animation lengths:
+      Walk 1.62s->2.04s
+  ~ animated channels:
+      Idle 9->12
+      Walk 9->12
+  + materials:
+      Glow
   ~ material "Skin": color map: skin (embedded image/png, 252 B) [nearest] -> skin2 (embedded image/png, 252 B) [linear]
-  + textures: skin2 (embedded image/png, 252 B)
-  - textures: skin (embedded image/png, 252 B)
 ```
 
-Lines starting with `+` are things that were added, `-` removed, `~` changed. Two identical files
-give `geometry: identical shape (...)` and nothing else.
+The first file given is the base (`---`), and the report says how the next one (`+++`) differs from
+it: lines starting with `+` are things that were added, `-` removed, `~` changed (`base -> other`).
+Two identical files give `geometry: identical shape (...)` and nothing else.
 
 ## Renamed parts
 
@@ -98,13 +106,24 @@ step only looks at what the previous ones left, so even big models are compared 
 The renames are listed first, grouped by how the names changed:
 
 ```
-0283_Battle_DaggerLongHairB.glb  vs  0281_Battle_DaggerLongHairA.glb
+--- 0281_Battle_DaggerLongHairA.glb
++++ 0283_Battle_DaggerLongHairB.glb
   ~ renamed ('002' -> '003'): 28 animations (e.g. ANH_MAIN_B0_002_000_IDLE_NORMAL -> ANH_MAIN_B0_003_000_IDLE_NORMAL)
   ~ renamed ('0281_Battle_DaggerLongHairA' -> '0283_Battle_DaggerLongHairB'): 1 mesh, 1 node, 2 textures
   geometry: identical shape (274 vertex positions, 514 triangles)
-  - animations: ANH_MAIN_B0_002_101_RUN, ANH_MAIN_B0_002_102_RUN_TO_ATTACK, ANH_MAIN_B0_002_103_ATTACK, ANH_MAIN_B0_002_104_BACK, ANH_MAIN_B0_002_105_ATK_TO_NORMAL
-  ~ animation lengths: ANH_MAIN_B0_003_100_SET 0.33s->2.4s
-  ~ animation keys changed (same length and channels), 11: ANH_MAIN_B0_003_001_NORMAL_TO_CMD, ANH_MAIN_B0_003_010_CMD_TO_NORMAL, ...
+  - animations:
+      ANH_MAIN_B0_002_101_RUN
+      ANH_MAIN_B0_002_102_RUN_TO_ATTACK
+      ANH_MAIN_B0_002_103_ATTACK
+      ANH_MAIN_B0_002_104_BACK
+      ANH_MAIN_B0_002_105_ATK_TO_NORMAL
+  ~ animation lengths:
+      ANH_MAIN_B0_003_100_SET 0.33s->2.4s
+  ~ animation keys changed (same length and channels), 11:
+      ANH_MAIN_B0_003_001_NORMAL_TO_CMD
+      ANH_MAIN_B0_003_010_CMD_TO_NORMAL
+      ANH_MAIN_B0_003_011_IDLE_CMD
+      ...
 ```
 
 The other lines then use the new names. Text that only differs by the files' own names (e.g. an OBJ
@@ -125,13 +144,18 @@ express:
 What remains are the real differences, e.g. what an exporter dropped:
 
 ```
-base.glb  vs  base.dae
+--- base.dae
++++ base.glb
   format: COLLADA 1.4.1 -> glTF 2.0 (.glb)
   ~ generator: Blender 4.2.0 ... -> Khronos glTF Blender I/O v4.2.57
   geometry: same counts (41 vertex positions, 74 triangles), stored differently
   ~ mesh "Hat": 0 -> 1 morph targets
-  - nodes: Camera, Point
-  + animations: Idle, Walk
+  - nodes:
+      Camera
+      Point
+  + animations:
+      Idle
+      Walk
   cameras: 1 -> 0
   lights: 1 -> 0
 ```
