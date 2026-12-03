@@ -28,6 +28,12 @@ file with the most similar name (e.g. `0281_Battle_DaggerLongHairA.glb` with
 compared with the `.obj` file of the same name, not on its own. `--out FILE` writes the report to a file; `--limit N` lists at most
 N changed meshes / nodes per comparison (12 by default).
 
+`--color auto|always|never` colors the report's lines by their sign: `+` (added) in green, `-`
+(removed) in red, `~` (changed) in yellow. With `auto` (the default), colors are used only when
+printing to a terminal, and not when the `NO_COLOR` environment variable is set; so piping the
+report or writing it with `--out` gives plain text, unless `--color always` is given
+(e.g. `python tools/modeldiff.py --color always a.glb b.glb | less -R`).
+
 ## What is compared
 
 - **file**: format and version, generator (the program that wrote it), unit, up axis, frame rate,

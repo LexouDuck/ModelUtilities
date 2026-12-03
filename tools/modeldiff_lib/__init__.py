@@ -11,6 +11,7 @@ import math
 import os
 import re
 import struct
+import sys
 
 # formats that store the same kind of data (compared in full with each other)
 FAMILIES = {'.obj': 'obj', '.mtl': 'obj', '.dae': 'dae', '.fbx': 'fbx', '.gltf': 'gltf', '.glb': 'gltf'}
@@ -635,6 +636,29 @@ def pair_dirs(old, new, exts):
             [fa[x] for x in left_a], [fb[y] for y in left_b])
 
 
+# ANSI colors of the report's lines: added, removed, changed
+COLORS = {'+': '\033[32m', '-': '\033[31m', '~': '\033[33m'}
+RESET = '\033[0m'
+
+
+def colorize(entry):
+    """Color a report entry ('  + meshes: ...', possibly followed by indented lines) by its first sign;
+    each line separately, so that pagers (less -R) and copy-paste keep working."""
+    sign = entry[2:3]
+    if entry.startswith('  ') and sign in COLORS and entry[3:4] == ' ':
+        return '\n'.join(COLORS[sign] + line + RESET if line else line for line in entry.split('\n'))
+    return entry
+
+
+def use_colors(when, stream):
+    """--color: 'always', 'never', or 'auto' (when writing to a terminal, unless NO_COLOR is set)"""
+    if when == 'never' or (when == 'auto' and (os.environ.get('NO_COLOR') or not stream.isatty())):
+        return False
+    if os.name == 'nt':
+        os.system('')   # turns on ANSI colors in the Windows console
+    return True
+
+
 def main(exts=tuple(FORMATS), tool='modeldiff', what='model files'):
     doc = f"""\
 {tool}: what differs between {what}.
@@ -657,6 +681,9 @@ extension (e.g. a .dae and the .glb it was converted to), else by similar names.
     ap.add_argument('--out', metavar='FILE', help='write the report to FILE (default: print it)')
     ap.add_argument('--limit', type=int, default=12, metavar='N',
                     help='list at most N changed meshes / nodes per comparison (default: 12)')
+    ap.add_argument('--color', choices=('auto', 'always', 'never'), default='auto',
+                    help="color the lines: '+' added in green, '-' removed in red, '~' changed in yellow "
+                         "(default: auto, when printing to a terminal and NO_COLOR isn't set)")
     args = ap.parse_args()
     lines = []
     if args.dirs:
@@ -699,10 +726,13 @@ extension (e.g. a .dae and the .glb it was converted to), else by similar names.
         lines.append(f'only in {args.dirs[1]}: ' + ', '.join(only_new))
     if not pairs:
         lines.append('no files to compare')
+    out = open(args.out, 'w', encoding='utf-8') if args.out else sys.stdout
+    if use_colors(args.color, out):
+        lines = [colorize(line) for line in lines]
     text = '\n'.join(lines).rstrip('\n')
     if args.out:
-        with open(args.out, 'w', encoding='utf-8') as f:
-            f.write(text + '\n')
+        with out:
+            out.write(text + '\n')
         print(f'{len(pairs)} pairs compared: {args.out}')
     else:
         print(text)
