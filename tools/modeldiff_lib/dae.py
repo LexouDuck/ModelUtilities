@@ -1,7 +1,9 @@
 """COLLADA .dae (1.4 and 1.5)."""
 import xml.etree.ElementTree as ET
 
-from . import Mesh, Model, basename, keyframes, nums, transform_text
+import os
+
+from . import Mesh, Model, basename, find_file, keyframes, nums, transform_text
 
 CHANNELS = ('emission', 'ambient', 'diffuse', 'specular', 'shininess', 'reflective', 'reflectivity',
             'transparent', 'transparency', 'index_of_refraction')
@@ -49,7 +51,8 @@ class _Doc:
         return self.ids.get(_ref(url))
 
 
-def _image_path(doc, image):
+def _image_ref(image):
+    """The file path an <image> points to, as written."""
     if image is None:
         return None
     init = image.find('init_from')
@@ -57,8 +60,13 @@ def _image_path(doc, image):
         ref = init.find('ref')   # COLLADA 1.5
         text = (ref.text if ref is not None else init.text) or ''
         if text.strip():
-            return basename(text.strip())
+            return text.strip()
     return None
+
+
+def _image_path(doc, image):
+    ref = _image_ref(image)
+    return basename(ref) if ref else None
 
 
 def _texture(doc, effect, tex_el):
@@ -239,10 +247,11 @@ def read_dae(path):
         inst = mat.find('instance_effect')
         effect = doc.get(inst.get('url')) if inst is not None else None
         model.materials[name] = _effect(doc, effect, model) if effect is not None else {}
+    folder = os.path.dirname(os.path.abspath(path))
     for image in root.iter('image'):
-        p = _image_path(doc, image)
-        if p:
-            model.textures.add(p)
+        ref = _image_ref(image)
+        if ref:
+            model.add_texture(basename(ref), path=find_file(folder, ref))
     # controllers: skins and morphs
     controllers = {}
     for ctrl in root.iter('controller'):

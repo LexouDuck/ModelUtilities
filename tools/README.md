@@ -22,8 +22,10 @@ python tools/modeldiff.py --dirs rips_v1 rips_v2 --out changes.txt
 
 `--dirs OLD NEW` pairs the files of the 2 folders by their path inside them; a file that has no
 counterpart is paired with the file of the same name with another extension, if there is one (so a
-folder of `.dae` rips can be compared with the folder of their `.glb` conversions), and the files
-left over are listed at the end. `--out FILE` writes the report to a file; `--limit N` lists at most
+folder of `.dae` rips can be compared with the folder of their `.glb` conversions), and else with the
+file with the most similar name (e.g. `0281_Battle_DaggerLongHairA.glb` with
+`0283_Battle_DaggerLongHairB.glb`); the files left over are listed at the end. A `.mtl` file is
+compared with the `.obj` file of the same name, not on its own. `--out FILE` writes the report to a file; `--limit N` lists at most
 N changed meshes / nodes per comparison (12 by default).
 
 ## What is compared
@@ -42,7 +44,8 @@ N changed meshes / nodes per comparison (12 by default).
 - **materials**: added / removed, and each property: shading model, color, opacity / alpha mode,
   emissive, specular... and the texture of each slot (color map, normal map...), with its filtering
   and wrapping when the format has them (e.g. `skin.png [nearest, mirror]`)
-- **textures**: image files added / removed (or embedded images, with their size)
+- **textures**: image files added / removed (or embedded images, with their size), and images
+  that changed (same name, different pixels)
 - **cameras, lights**, and for OBJ: lines, points, curves
 
 Example: a model and an edited copy of it:
@@ -67,6 +70,39 @@ variant.glb  vs  base.glb
 
 Lines starting with `+` are things that were added, `-` removed, `~` changed. Two identical files
 give `geometry: identical shape (...)` and nothing else.
+
+## Renamed parts
+
+Meshes, nodes, materials, textures and animations whose names changed are recognized, and compared
+as the same parts, instead of being listed as removed and added. They're paired, in this order (each
+step only looks at what the previous ones left, so even big models are compared in about a second):
+
+1. by name;
+2. by name, without the files' own names: comparing `0281_Battle_DaggerLongHairA.glb` with
+   `0283_Battle_DaggerLongHairB.glb`, `0281_Battle_DaggerLongHairA_mesh` is
+   `0283_Battle_DaggerLongHairB_mesh`;
+3. by systematic renames: each name is paired with the most similar one, and when the part of the
+   names that changed changed in the same way in several names (`ANH_MAIN_B0_002_000_IDLE` ->
+   `ANH_MAIN_B0_003_000_IDLE`: `002` -> `003`), these are renames;
+4. by content: parts with identical contents, whatever their names (the same image, the same mesh,
+   the same keyframes), or with similar contents and similar names (an animation with most of its
+   channels unchanged). Only identical images count for textures: a model's textures often all have
+   the same size. A part that is merely similar, with an unrelated name, is listed as removed / added.
+
+The renames are listed first, grouped by how the names changed:
+
+```
+0283_Battle_DaggerLongHairB.glb  vs  0281_Battle_DaggerLongHairA.glb
+  ~ renamed ('002' -> '003'): 28 animations (e.g. ANH_MAIN_B0_002_000_IDLE_NORMAL -> ANH_MAIN_B0_003_000_IDLE_NORMAL)
+  ~ renamed ('0281_Battle_DaggerLongHairA' -> '0283_Battle_DaggerLongHairB'): 1 mesh, 1 node, 2 textures
+  geometry: identical shape (274 vertex positions, 514 triangles)
+  - animations: ANH_MAIN_B0_002_101_RUN, ANH_MAIN_B0_002_102_RUN_TO_ATTACK, ANH_MAIN_B0_002_103_ATTACK, ANH_MAIN_B0_002_104_BACK, ANH_MAIN_B0_002_105_ATK_TO_NORMAL
+  ~ animation lengths: ANH_MAIN_B0_003_100_SET 0.33s->2.4s
+  ~ animation keys changed (same length and channels), 11: ANH_MAIN_B0_003_001_NORMAL_TO_CMD, ANH_MAIN_B0_003_010_CMD_TO_NORMAL, ...
+```
+
+The other lines then use the new names. Text that only differs by the files' own names (e.g. an OBJ
+header mentioning the file) isn't reported.
 
 ## Comparing files of different formats
 

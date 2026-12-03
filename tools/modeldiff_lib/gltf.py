@@ -5,7 +5,7 @@ import os
 import struct
 import urllib.parse
 
-from . import Mesh, Model, basename, keyframes, nums, size_text, transform_text
+from . import Mesh, Model, basename, find_file, keyframes, nums, size_text, transform_text
 
 COMPONENTS = {5120: ('b', 1), 5121: ('B', 1), 5122: ('h', 2), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}
 SIZES = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT2': 4, 'MAT3': 9, 'MAT4': 16}
@@ -92,6 +92,25 @@ class _Gltf:
                 at = struct.unpack_from('<' + icode, idata, io + i * iw)[0]
                 values[at] = struct.unpack_from('<' + code * n, vdata, vo + i * n * width)
         return values
+
+
+def _image_data(g, index):
+    """The image's bytes (embedded) or file path (external): (data, path)"""
+    img = g.json.get('images', [])[index]
+    uri = img.get('uri')
+    if 'bufferView' in img:
+        view = g.json['bufferViews'][img['bufferView']]
+        data = g.buffer(view['buffer'])
+        start = view.get('byteOffset', 0)
+        return data[start:start + view['byteLength']], None
+    if uri and uri.startswith('data:'):
+        try:
+            return base64.b64decode(uri.split(',', 1)[1]), None
+        except ValueError:
+            return None, None
+    if uri:
+        return None, find_file(g.folder, uri)
+    return None, None
 
 
 def _image_label(g, index):
@@ -192,7 +211,8 @@ def _read(path):
     for name, mat in zip(mat_names, materials):
         model.materials[name] = _material(g, mat)
     for i in range(len(j.get('images', []))):
-        model.textures.add(_image_label(g, i))
+        data, file = _image_data(g, i)
+        model.add_texture(_image_label(g, i), data=data, path=file)
     nodes = j.get('nodes', [])
     node_names = [n.get('name') or f'node #{i}' for i, n in enumerate(nodes)]
     parent = {}

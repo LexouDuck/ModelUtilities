@@ -1,11 +1,14 @@
 """Autodesk .fbx: binary (6.x and 7.x, including 7.5's 64-bit layout) and ASCII (6.x and 7.x)."""
 import array
+import base64
+import binascii
+import os
 import re
 import struct
 import sys
 import zlib
 
-from . import Mesh, Model, basename, keyframes, nums, size_text, transform_text
+from . import Mesh, Model, basename, find_file, keyframes, nums, size_text, transform_text
 
 KTIME_PER_SECOND = 46186158000
 AXES = {0: 'X', 1: 'Y', 2: 'Z'}
@@ -242,6 +245,9 @@ def read_fbx(path):
     if 'CustomFrameRate' in gs and float(gs['CustomFrameRate'][0]) > 0:
         model.info['frame rate'] = nums([float(gs['CustomFrameRate'][0])])
 
+    folder = os.path.dirname(os.path.abspath(path))
+    textures_used = []
+
     # objects, by id (7.x: a number; 6.x: the 'Class::Name' string)
     objects = {}
     objs = root.find('Objects')
@@ -304,25 +310,30 @@ def read_fbx(path):
             slot = _label(str(prop or 'Texture'))
             desc[f'{slot} map'] = label + (f' [{", ".join(wraps)}]' if wraps else '')
             if path:
-                model.textures.add(basename(path))
+                textures_used.append(path)
         model.materials[name] = desc
     for oid, (o, name, _sub) in objects.items():
         if o.name == 'Video':
             content = o.find('Content')
             props = content.props if content is not None else []
             raw = next((p for p in props if isinstance(p, (bytes, bytearray))), b'')
-            text = ''.join(p for p in props if isinstance(p, str)).replace(' ', '')
-            if text:   # ASCII files: base64 text, possibly split in several strings
-                raw = b'.' * (len(text) * 3 // 4 - text[-2:].count('='))
-            path = o.value('RelativeFilename') or o.value('FileName') or name
+            texts = [p.replace(' ', '') for p in props if isinstance(p, str) and p.strip()]
+            if texts:   # ASCII files: base64 text, possibly split in several strings (each padded)
+                try:
+                    raw = b''.join(base64.b64decode(t) for t in texts)
+                except (binascii.Error, ValueError):
+                    raw = b'.' * (sum(len(t) for t in texts) * 3 // 4)
+            vpath = o.value('RelativeFilename') or o.value('FileName') or name
             if isinstance(raw, (bytes, bytearray)) and raw:
-                model.textures.add(f'{basename(path)} (embedded, {size_text(len(raw))})')
-            elif path:
-                model.textures.add(basename(path))
+                model.add_texture(f'{basename(vpath)} (embedded, {size_text(len(raw))})', data=bytes(raw))
+            elif vpath:
+                textures_used.append(vpath)
         elif o.name == 'Texture':
-            path = o.value('RelativeFilename') or o.value('FileName')
-            if path:
-                model.textures.add(basename(path))
+            tpath = o.value('RelativeFilename') or o.value('FileName')
+            if tpath:
+                textures_used.append(tpath)
+    for tpath in textures_used:
+        model.add_texture(basename(tpath), path=find_file(folder, tpath) or find_file(folder, basename(tpath)))
 
     # a texture embedded in the file is listed once, as embedded
     embedded = {t.split(' (embedded', 1)[0] for t in model.textures if ' (embedded' in t}

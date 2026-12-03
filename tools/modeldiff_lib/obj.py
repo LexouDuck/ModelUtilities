@@ -1,7 +1,7 @@
 """Wavefront .obj (and its .mtl material libraries)."""
 import os
 
-from . import Mesh, Model, basename, nums
+from . import Mesh, Model, basename, find_file, nums
 
 # MTL texture maps -> property names
 MAPS = {
@@ -71,6 +71,7 @@ def _lines(path):
 def parse_mtl(path, model):
     """Add the materials (and their textures) of a .mtl file to model."""
     mat = None
+    folder = os.path.dirname(os.path.abspath(path))
     for line in _lines(path):
         line = line.split('#', 1)[0].strip() if not line.lstrip().startswith('#') else ''
         if not line:
@@ -86,7 +87,7 @@ def parse_mtl(path, model):
             if name:
                 tex = basename(name)
                 mat[MAPS[key]] = tex + (f' ({options})' if options else '')
-                model.textures.add(tex)
+                model.add_texture(tex, path=find_file(folder, name))
         elif key in VALUES:
             values = rest.split()
             try:
