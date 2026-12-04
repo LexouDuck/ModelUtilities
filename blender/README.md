@@ -150,7 +150,7 @@ What gets captured:
 
 * the current view, in the current shading mode. Use **Material Preview** (the default in the `.blend` files) for the SC2 look;
 * the current frame, so you can pick a pose by moving the timeline first;
-* no overlays (grid, bones, outlines, origins, gizmos), on a **transparent** background (switch **Transparent Background** off to keep the viewport background instead);
+* no overlays (grid, bones, outlines, origins, gizmos), on a **transparent** background (switch **Transparent Background** off to keep the viewport background instead, or tick **Custom Background** next to it and pick a colour: the background is then exactly that colour in the PNG, whatever the shading mode, world or colour management);
 * rendered off-screen at exactly 148 × 125 / 750 × 650, not a resized screenshot. The viewport's size and your screen resolution don't matter.
 
 Framing: the icon shows the viewport's full height. The icon shapes are squarer than a typical viewport,
@@ -159,7 +159,7 @@ Frame the model so it fills the viewport's height and stays away from its left a
 This also works in camera view (**Numpad 0**): the icon then shows the full height of the camera frame.
 To get the previous behaviour (full width, with extra space above and below), set **Fit Icon To** to *Viewport Width*.
 
-Settings (sizes, file name suffixes, transparency, fitting to the viewport height or width, naming the icon after the texture folder or the `.blend` folder, hiding the header buttons): **Edit › Preferences › Add-ons › TMR Icons**.
+Settings (sizes, file name suffixes, transparency and background colour, fitting to the viewport height or width, naming the icon after the texture folder or the `.blend` folder, hiding the header buttons): **Edit › Preferences › Add-ons › TMR Icons**.
 
 Other ways to use it, if you prefer:
 
@@ -167,7 +167,7 @@ Other ways to use it, if you prefer:
 * **Quick Favorites**: right-click either button › **Add to Quick Favorites**. Then **Q** in the viewport opens a menu with it.
 
 Additive glows over an empty background (for example halo effects or such) add light but have no opacity,
-so on a transparent background they would vanish from the PNG.
+so on a transparent (or custom colour) background they would vanish from the PNG.
 To this end, the **Keep Glows** option (on by default, in the sidebar and the preferences) turns their brightness into opacity:
 over a black background the icon looks exactly like the viewport, and over a lighter one the glow still shows.
 

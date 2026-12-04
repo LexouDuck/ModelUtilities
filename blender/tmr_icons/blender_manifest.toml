@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "tmr_icons"
-version = "1.4.0"
+version = "1.5.0"
 name = "TMR Icons"
 tagline = "One-click Models Resource icons from the 3D Viewport"
 maintainer = "LexouDuck"

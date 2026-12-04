@@ -4,8 +4,9 @@
 Blender equivalent of the Maya scripts 18-SmallScreenshot.mel / 19-LargeScreenshot.mel:
 captures the current 3D Viewport (what you see, with its current shading mode) at the exact
 icon size, showing the viewport's full height (the sides are cropped to the icon's shape),
-without overlays (grid, bones, outlines, gizmos...), on a transparent background, and saves it
-as a PNG named after the model folder:
+without overlays (grid, bones, outlines, gizmos...), on a transparent background (or, optionally,
+the viewport's background or a background colour of your choice), and saves it as a PNG named after
+the model folder:
 
     <...>/Pylon/Pylon_Diffuse.png   (first texture of the model)
     -> <...>/Pylon_icon-small.png   (148 x 125)
@@ -42,7 +43,7 @@ import tempfile
 
 import bpy
 import numpy as np
-from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, IntProperty, StringProperty
 
 
 SIZES = {
@@ -67,12 +68,22 @@ class TMRICONS_Preferences(bpy.types.AddonPreferences):
     transparent: BoolProperty(
         name="Transparent Background", default=True,
         description="Render the background as transparent (as required by The Models Resource). "
-                    "When off, the viewport background (world / theme colour) is kept")
+                    "When off, the viewport background (world / theme colour) is kept, or replaced "
+                    "by the Custom Background Color")
+    custom_background: BoolProperty(
+        name="Custom Background Color", default=False,
+        description="When the background isn't transparent: fill it with the Background Color, "
+                    "instead of keeping the viewport's background")
+    background_color: FloatVectorProperty(
+        name="Background Color", subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0,
+        default=(1.0, 1.0, 1.0),
+        description="Background colour of the icon, exactly as it will be in the PNG "
+                    "(when Transparent Background is off and Custom Background Color is on)")
     keep_glows: BoolProperty(
         name="Keep Glows", default=True,
-        description="On a transparent background, keep additive glows that aren't over the model "
-                    "(halos, beams...) by turning their brightness into opacity. Without this they "
-                    "vanish from the PNG, since they add light but have no opacity")
+        description="On a transparent (or custom colour) background, keep additive glows that "
+                    "aren't over the model (halos, beams...) by turning their brightness into opacity. "
+                    "Without this they vanish from the PNG, since they add light but have no opacity")
     antialiasing: EnumProperty(
         name="Icon Anti-Aliasing",
         items=[
@@ -133,8 +144,14 @@ class TMRICONS_Preferences(bpy.types.AddonPreferences):
         col.prop(self, "large_suffix")
         layout.separator()
         layout.prop(self, "transparent")
+        row = layout.row(heading="Custom Background")
+        row.active = not self.transparent
+        row.prop(self, "custom_background", text="")
+        sub = row.row()
+        sub.active = self.custom_background and not self.transparent
+        sub.prop(self, "background_color", text="")
         row = layout.row()
-        row.active = self.transparent
+        row.active = self.transparent or self.custom_background
         row.prop(self, "keep_glows")
         layout.prop(self, "fit")
         layout.prop(self, "antialiasing")
@@ -147,6 +164,13 @@ def get_prefs(context=None):
     context = context or bpy.context
     addon = context.preferences.addons.get(__package__)
     return addon.preferences if addon else None
+
+
+def background_of(prefs):
+    """The custom background colour (sRGB, 0-1) the icon gets, or None (transparent, or the viewport's)"""
+    if prefs.transparent or not prefs.custom_background:
+        return None
+    return tuple(prefs.background_color)
 
 
 def size_settings(prefs, size):
@@ -344,12 +368,38 @@ def glow_to_alpha(pixels):
     return int(sel.sum())
 
 
-def save_icon_png(scene, src_exr, filepath, transparent=True, keep_glows=True):
+def fill_background(png, color):
+    """Put the 8-bit RGBA PNG over an opaque background of the colour (sRGB, 0-1), and save it as
+    RGB. This is done on the PNG's displayed colours (after the colour management: AgX, Filmic...),
+    so the background is exactly the chosen colour."""
+    src = bpy.data.images.load(png, check_existing=False)
+    try:
+        w, h = src.size
+        px = np.empty(w * h * 4, dtype=np.float32)
+        src.pixels.foreach_get(px)   # 8-bit images: the stored values (sRGB, straight alpha) / 255
+    finally:
+        bpy.data.images.remove(src)
+    px = px.reshape(-1, 4)
+    alpha = px[:, 3:4]
+    px[:, :3] = px[:, :3] * alpha + np.asarray(color, dtype=np.float32)[:3] * (1.0 - alpha)
+    px[:, 3] = 1.0
+    out = bpy.data.images.new("tmr_icon_background", w, h, alpha=False)
+    try:
+        out.pixels.foreach_set(px.ravel())   # stored as is: no colour conversion for 8-bit images
+        out.filepath_raw = png
+        out.file_format = 'PNG'
+        out.save()
+    finally:
+        bpy.data.images.remove(out)
+
+
+def save_icon_png(scene, src_exr, filepath, transparent=True, keep_glows=True, background=None):
     """Convert the float render src_exr to an 8-bit PNG with the scene's colour management.
+    background: an sRGB colour to put the (transparent) render over, or None.
     Must be called with the scene's output settings already set to PNG."""
     image = bpy.data.images.load(src_exr, check_existing=False)
     try:
-        if transparent and keep_glows:
+        if (transparent or background is not None) and keep_glows:
             w, h = image.size
             px = np.empty(w * h * 4, dtype=np.float32)
             image.pixels.foreach_get(px)
@@ -363,6 +413,8 @@ def save_icon_png(scene, src_exr, filepath, transparent=True, keep_glows=True):
             image.save_render(tmp, scene=scene)
             if os.path.getsize(tmp) == 0:
                 raise OSError("could not write the PNG")
+            if background is not None:
+                fill_background(tmp, background)
             os.makedirs(os.path.dirname(filepath), exist_ok=True)
             shutil.move(tmp, filepath)
         finally:
@@ -425,9 +477,14 @@ def disable_antialiasing(saved, context, scene):
 
 
 def render_viewport_png(context, filepath, width, height, transparent=True, keep_glows=True,
-                        fit='HEIGHT', antialiasing='VIEWPORT'):
+                        fit='HEIGHT', antialiasing='VIEWPORT', background=None):
     """Viewport-render the 3D View at width x height and save a PNG to filepath.
+    background: when not transparent, an sRGB colour (0-1) to use instead of the viewport's background.
     Returns None on success, or an error message."""
+    if transparent:
+        background = None
+    # a custom background is put behind a transparent render
+    see_through = transparent or background is not None
     window, area, region = find_view3d(context)
     if area is None or region is None:
         return "No 3D Viewport found"
@@ -459,7 +516,7 @@ def render_viewport_png(context, filepath, width, height, transparent=True, keep
         saved.set(rd, "use_border", False)
         saved.set(rd, "use_stamp", False)
         saved.set(rd, "use_multiview", False)
-        saved.set(rd, "film_transparent", bool(transparent))
+        saved.set(rd, "film_transparent", see_through)
         saved.set(rd, "filepath", tmp)
         saved.set(rd, "use_file_extension", False)
         saved.set(im, "media_type", 'IMAGE')  # Blender 5.0+
@@ -476,10 +533,10 @@ def render_viewport_png(context, filepath, width, height, transparent=True, keep
 
         # final file: 8-bit PNG
         saved.set(im, "file_format", 'PNG')
-        saved.set(im, "color_mode", 'RGBA' if transparent else 'RGB')
+        saved.set(im, "color_mode", 'RGBA' if see_through else 'RGB')
         saved.set(im, "color_depth", '8')
         saved.set(im, "compression", 15)
-        save_icon_png(scene, tmp, filepath, transparent, keep_glows)
+        save_icon_png(scene, tmp, filepath, transparent, keep_glows, background)
         return None
     except (RuntimeError, OSError) as ex:
         return str(ex).strip() or ex.__class__.__name__
@@ -568,7 +625,7 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
                                    "the .blend file is not saved, and the imported file is unknown")
             return {'CANCELLED'}
         err = render_viewport_png(context, path, w, h, prefs.transparent, prefs.keep_glows,
-                                  prefs.fit, prefs.antialiasing)
+                                  prefs.fit, prefs.antialiasing, background_of(prefs))
         if err:
             self.report({'ERROR'}, f"Icon not saved: {err}")
             return {'CANCELLED'}
@@ -634,8 +691,14 @@ class TMRICONS_PT_panel(bpy.types.Panel):
             col.label(text=" unsaved .blend, unknown imported file)")
         col = layout.column(align=True)
         col.prop(prefs, "transparent")
+        row = col.row(align=True)
+        row.active = not prefs.transparent
+        row.prop(prefs, "custom_background", text="Background")
+        sub = row.row(align=True)
+        sub.active = prefs.custom_background and not prefs.transparent
+        sub.prop(prefs, "background_color", text="")
         sub = col.row()
-        sub.active = prefs.transparent
+        sub.active = prefs.transparent or prefs.custom_background
         sub.prop(prefs, "keep_glows")
         col.prop(prefs, "fit", text="Fit")
         col.prop(prefs, "antialiasing", text="Anti-Aliasing")
