@@ -54,8 +54,11 @@ find_blender() {
     else
         # a blender.org download, unpacked in the home folder or /opt (the newest version)
         local found
-        found="$(ls -d "$HOME"/blender*/blender "$HOME"/Applications/blender*/blender "$HOME"/Downloads/blender*/blender \
-                       /opt/blender*/blender 2>/dev/null | sort -V | tail -n 1 || true)"
+        found="$(ls -d \
+            "$HOME"/blender*/blender \
+            "$HOME"/Applications/blender*/blender \
+            "$HOME"/Downloads/blender*/blender \
+            /opt/blender*/blender 2>/dev/null | sort -V | tail -n 1 || true)"
         [ -n "$found" ] && [ -x "$found" ] && echo "$found"
     fi
 }
