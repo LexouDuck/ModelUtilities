@@ -55,14 +55,19 @@ Blender doesn't change the frame range when you switch to another animation (act
 **Action Editor**, so a short animation plays with a long stretch of nothing after it (or a long one gets cut off).
 This add-on fixes that:
 
-* **Automatically**: whenever the active object's action changes (picking another one in the Action Editor or
-  Shape Key Editor, entering NLA tweak mode, ...), the frame range is set to that action's length.
+* **Automatically**: whenever an object's action changes (picking another one in the Action Editor or
+  Shape Key Editor, or in the glTF add-on's **glTF Animations** panel, entering NLA tweak mode, ...), the frame range
+  is set to that action's length. This works for any object, not only the active one: after importing a model, the
+  mesh is usually the active object while the animation is on its armature. When several objects switch animation
+  at once (e.g. a rig made of separate objects, without an armature), the range covers all their actions.
+  Importing an animated model also sets the range, to the animation the importer applied.
   If the timeline's **preview range** is on (the clock icon / **P**), the preview range is set instead, since that's what playback uses.
-  It doesn't happen when you only select another object, or when keying creates a brand-new action.
+  It doesn't happen when you only select another object, open a `.blend` file, or when keying creates a brand-new action.
   Turn it on/off with **Auto Frame Range from Action**: in the Timeline's **Playback** popover, the Dope Sheet's **View** menu,
   the **Model Utils** sidebar tab, or the add-on's preferences.
 * **Manually**: **Frame Range from Action**, **Ctrl+Shift+P** (in any editor), or in the **View** menu of the Timeline,
-  Dope Sheet, Graph Editor and NLA, and in the **Model Utils** sidebar tab.
+  Dope Sheet, Graph Editor and NLA, and in the **Model Utils** sidebar tab. It uses the active object's action;
+  if it has none, its armature's (so it works with the mesh selected); and otherwise the current actions of all the scene's objects.
   (The shortcut can be changed in **Edit › Preferences › Keymap**: search for "Frame Range from Action".)
 
 The length used is the action's **Manual Frame Range** when it has one (Action panel in the Dope Sheet sidebar),

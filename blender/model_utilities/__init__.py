@@ -24,7 +24,7 @@ Blender port of the Maya shelf scripts in maya/scripts/ (01 to 17). The two scre
     16 HardenAllEdges            -> harden_edges           flat shading
     17 FaceCameraAlways          -> face_camera            selected faces -> billboards tracking the camera
 
-Also (frame_range.py): the frame range follows the current action's length, automatically when the action
+Also (frame_range.py): the frame range follows the current action's length, automatically when an action
 changes, or with "Frame Range from Action" (Ctrl+Shift+P).
 
 By default the operators affect the whole scene, like the Maya scripts. Set "Affect" to
