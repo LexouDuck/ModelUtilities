@@ -32,6 +32,8 @@ so an interrupted batch can be resumed by running the script again. The site's
 response to each upload is saved in tmr_responses/.
 """
 
+from __future__ import annotations
+
 import argparse
 import datetime
 import html
@@ -41,11 +43,17 @@ import struct
 import subprocess
 import sys
 import time
+from typing import Dict, Tuple
+
+Row = Dict[str, str]                         # a row of uploads.tsv: column name -> value
+Sections = Dict[str, Tuple[str, str]]        # lowercase section name -> (form value, displayed name)
+Field = Tuple[str, str]                      # form field: (name, value)
+FileField = Tuple[str, str, str]             # form file: (field name, path, MIME type)
 
 SITE = "https://models.spriters-resource.com"
 FORM_PAGE = SITE + "/addasset/playstation/finalfantasy9/"
 POST_URL = "https://upload-models.spriters-resource.com/process/addasset/"
-FIXED_FIELDS = {"source_site": "models", "cat": "12", "game": "4535"}
+FIXED_FIELDS: dict[str, str] = {"source_site": "models", "cat": "12", "game": "4535"}
 
 TABLE = "uploads.tsv"
 AUTH = "tmr_auth.txt"
@@ -53,13 +61,13 @@ DONE_LOG = "tmr_uploaded.tsv"
 RESPONSES = "tmr_responses"
 
 MAX_ZIP = 250 * 1024 * 1024
-ICONS = (("icon", "icon-small.png", (148, 125)),
+ICONS: tuple[tuple[str, str, tuple[int, int]], ...] = (("icon", "icon-small.png", (148, 125)),
          ("preview-icon", "icon-large.png", (750, 650)))
 PREVIEW = "preview.glb"
 
 # uploads.tsv category -> name of an existing section on the game's page.
 # Categories not listed (and not matching an existing section by name) become a new section.
-SECTION_ALIASES = {
+SECTION_ALIASES: dict[str, str] = {
     "playable characters": "Main Playable Characters",
     "summons": "Eidolon",
 }
@@ -69,10 +77,10 @@ DEFAULT_NOTES = ""
 
 # ---------------------------------------------------------------- table
 
-def read_table(path):
+def read_table(path: str) -> list[Row]:
     """Rows of the table as dicts, keyed by the header row's (lowercase) column names."""
-    rows = []
-    header = None
+    rows: list[Row] = []
+    header: list[str] | None = None
     with open(path, encoding="utf-8-sig") as f:
         for line in f:
             line = line.rstrip("\r\n")
@@ -90,8 +98,9 @@ def read_table(path):
     return rows
 
 
-def read_done(path):
-    done = set()
+def read_done(path: str) -> set[str]:
+    """The folders already uploaded (first column of the log)."""
+    done: set[str] = set()
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             for line in f:
@@ -100,7 +109,7 @@ def read_done(path):
     return done
 
 
-def log_done(path, folder, status, location):
+def log_done(path: str, folder: str, status: str, location: str) -> None:
     new = not os.path.exists(path)
     with open(path, "a", encoding="utf-8") as f:
         if new:
@@ -111,11 +120,13 @@ def log_done(path, folder, status, location):
 
 # ---------------------------------------------------------------- login
 
-def read_auth(path):
+def read_auth(path: str) -> tuple[str, str]:
     """Cookie and User-Agent from a pasted 'Copy as cURL' command or plain header lines."""
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    cookie = agent = None
+    cookie: str | None = None
+    agent: str | None = None
+    m: re.Match[str] | None
     for m in re.finditer(r"""(?im)(?:-H\s+['"]|^\s*)(cookie|user-agent)\s*:\s*([^'"\r\n]+)""", text):
         if m.group(1).lower() == "cookie":
             cookie = m.group(2).strip()
@@ -135,9 +146,9 @@ def read_auth(path):
     return cookie, agent
 
 
-def curl_config(cookie, agent, referer=None):
+def curl_config(cookie: str, agent: str, referer: str | None = None) -> str:
     """curl options passed on stdin (-K -), so the cookies don't show up in the process list."""
-    def q(s):
+    def q(s: str) -> str:
         return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
     lines = ["header = " + q("Cookie: " + cookie), "user-agent = " + q(agent)]
     if referer:
@@ -146,18 +157,19 @@ def curl_config(cookie, agent, referer=None):
     return "\n".join(lines) + "\n"
 
 
-def run_curl(args, config):
+def run_curl(args: list[str], config: str) -> tuple[int, bytes, str]:
+    """Runs curl with the options in config (on stdin); returns (exit code, output, error message)."""
     p = subprocess.run(["curl", "-sS", "-K", "-"] + args, input=config.encode(),
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return p.returncode, p.stdout, p.stderr.decode(errors="replace").strip()
 
 
-def looks_blocked(body):
+def looks_blocked(body: str) -> bool:
     # Cloudflare's challenge page (normal pages also load a challenge-platform script)
     return "<title>Just a moment...</title>" in body or "cf-chl-opt" in body
 
 
-def fetch_form(cookie, agent):
+def fetch_form(cookie: str, agent: str) -> tuple[str, Sections]:
     """The upload page: checks the login, gives the session_key and the existing sections."""
     code, out, err = run_curl(["-w", "\n%{http_code}", FORM_PAGE], curl_config(cookie, agent))
     if code:
@@ -176,7 +188,7 @@ def fetch_form(cookie, agent):
         key = m.group(1) if m else ""
     if not key or 'id="addasset"' not in body:
         sys.exit("The upload page has no upload form: are the cookies from a logged-in browser?")
-    sections = {}
+    sections: Sections = {}
     m = re.search(r'<select name="section".*?</select>', body, re.S)
     for value, label in re.findall(r'<option value="(\d+)"[^>]*>([^<]*)</option>', m.group(0) if m else ""):
         sections[html.unescape(label).strip().lower()] = (value, html.unescape(label).strip())
@@ -185,15 +197,17 @@ def fetch_form(cookie, agent):
 
 # ---------------------------------------------------------------- checks
 
-def png_size(path):
+def png_size(path: str) -> tuple[int, int] | None:
+    """(width, height) of a PNG file, or None if it isn't one."""
     with open(path, "rb") as f:
         head = f.read(24)
     if head[:8] != b"\x89PNG\r\n\x1a\n":
         return None
-    return struct.unpack(">II", head[16:24])
+    width, height = struct.unpack(">II", head[16:24])
+    return width, height
 
 
-def resolve_section(category, sections):
+def resolve_section(category: str, sections: Sections) -> tuple[str, str, str]:
     """(section, section-new, label) for a category."""
     key = category.strip().lower()
     key = SECTION_ALIASES.get(key, key).lower()
@@ -203,8 +217,10 @@ def resolve_section(category, sections):
     return "new", category.strip(), "NEW: " + category.strip()
 
 
-def prepare(row, sections, args):
-    """The form for one row, or raises ValueError with the reason it can't be sent."""
+def prepare(row: Row, sections: Sections,
+            args: argparse.Namespace) -> tuple[str, list[Field], list[FileField], str]:
+    """The form for one row: (folder, fields, files, section label), or raises ValueError with the
+    reason it can't be sent."""
     folder = row.get("folder", "").strip().strip("/")
     name = row.get("name", "").strip()
     category = row.get("category", "").strip()
@@ -222,7 +238,7 @@ def prepare(row, sections, args):
     if os.path.getmtime(zip_path) < os.path.getmtime(folder):
         print("  warning: %s is older than its folder; run zip.sh again?" % zip_path)
 
-    files = [("asset", zip_path, "application/zip")]
+    files: list[FileField] = [("asset", zip_path, "application/zip")]
     for field, fname, size in ICONS:
         path = os.path.join(folder, fname)
         if not os.path.isfile(path):
@@ -239,7 +255,7 @@ def prepare(row, sections, args):
         print("  warning: no %s" % PREVIEW)
 
     section, section_new, label = resolve_section(category, sections)
-    fields = [("name", name), ("section", section)]
+    fields: list[Field] = [("name", name), ("section", section)]
     if section_new:
         fields.append(("section-new", section_new))
     credits = row.get("credits", "") or args.credits
@@ -256,7 +272,7 @@ def prepare(row, sections, args):
     return folder, fields, files, label
 
 
-def file_arg(field, path, mime):
+def file_arg(field: str, path: str, mime: str) -> str:
     # quoted so that commas, semicolons and spaces in paths are taken literally
     p = path.replace("\\", "\\\\").replace('"', '\\"')
     return "%s=@\"%s\";type=%s" % (field, p, mime)
@@ -264,7 +280,8 @@ def file_arg(field, path, mime):
 
 # ---------------------------------------------------------------- upload
 
-def upload(folder, fields, files, key, cookie, agent):
+def upload(folder: str, fields: list[Field], files: list[FileField], key: str, cookie: str,
+           agent: str) -> tuple[str, str, str]:
     """Sends the form; returns (http status, redirect URL, response body)."""
     args = ["-w", "\n%{http_code}\t%{redirect_url}", POST_URL]
     for k, v in fields + [("session_key", key)] + list(FIXED_FIELDS.items()):
@@ -282,7 +299,7 @@ def upload(folder, fields, files, key, cookie, agent):
     return status, location, body
 
 
-def page_message(body):
+def page_message(body: str) -> str:
     """Short readable text from an HTML response (error messages, mostly)."""
     m = re.search(r'class="[^"]*(?:error|warning|success|notice)[^"]*"[^>]*>(.*?)</', body, re.S | re.I)
     text = m.group(1) if m else body
@@ -291,7 +308,7 @@ def page_message(body):
     return re.sub(r"\s+", " ", text).strip()[:300]
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("prefix", nargs="?", default="", help="only folders starting with this path, e.g. ENEMY")
     ap.add_argument("--table", default=TABLE)
@@ -320,6 +337,7 @@ def main():
     todo = [r for r in rows if r.get("folder", "").strip().strip("/") not in done]
     print("%d row(s), %d already uploaded, %d to go." % (len(rows), len(rows) - len(todo), len(todo)))
 
+    sections: Sections
     if args.offline:
         key, sections, cookie, agent = "", {}, "", ""
     else:
@@ -328,7 +346,7 @@ def main():
         print("Logged in. Existing sections: %s" % ", ".join(v[1] for v in sections.values()))
 
     sent = failed = skipped = 0
-    new_sections = {}
+    new_sections: dict[str, int] = {}
     for row in todo:
         if args.limit and sent >= args.limit:
             break
