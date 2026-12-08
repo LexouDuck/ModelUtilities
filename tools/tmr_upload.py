@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""Batch-upload model folders to The Models Resource (models.spriters-resource.com).
+
+Run it from the root folder of the rip, after zip.sh has made the zips:
+    cd ff9_models
+    python3 path/to/tmr_upload.py --dry-run          check everything, send nothing
+    python3 path/to/tmr_upload.py --limit 1          send one, then check it on the site
+    python3 path/to/tmr_upload.py                    send the rest
+    python3 path/to/tmr_upload.py ENEMY              only folders under ENEMY/
+
+For each row of uploads.tsv (same table as zip.sh, columns named by its header row) it
+sends the same form as the site's "Submit an Asset" page:
+    name            the "name" column
+    asset           <folder>.zip, next to the folder (made by zip.sh)
+    icon            <folder>/icon-small.png   (148x125)
+    preview-icon    <folder>/icon-large.png   (750x650)
+    preview-model   <folder>/preview.glb
+    section         the "category" column, matched to the game's existing sections
+                    (case-insensitive, see SECTION_ALIASES); otherwise a new section
+Optional columns: "notes" (overrides --notes), "credits", "tags" (tag IDs, comma-separated).
+
+Your login: the script needs your browser's Cookie and User-Agent headers, in a file
+(tmr_auth.txt by default) that you create and keep to yourself. Easiest: open the
+upload page while logged in, open the browser's network tab, reload, right-click the
+page request > Copy > Copy as cURL, and paste that into the file. A file with just
+two lines, "Cookie: ..." and "User-Agent: ...", works too. The cookies are passed to
+curl through stdin, never on the command line. Log out of the site when you are done:
+that ends the session the cookies belong to.
+
+Uploads already sent are recorded in tmr_uploaded.tsv and skipped on the next run,
+so an interrupted batch can be resumed by running the script again. The site's
+response to each upload is saved in tmr_responses/.
+"""
+
+import argparse
+import datetime
+import html
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+
+SITE = "https://models.spriters-resource.com"
+FORM_PAGE = SITE + "/addasset/playstation/finalfantasy9/"
+POST_URL = "https://upload-models.spriters-resource.com/process/addasset/"
+FIXED_FIELDS = {"source_site": "models", "cat": "12", "game": "4535"}
+
+TABLE = "uploads.tsv"
+AUTH = "tmr_auth.txt"
+DONE_LOG = "tmr_uploaded.tsv"
+RESPONSES = "tmr_responses"
+
+MAX_ZIP = 250 * 1024 * 1024
+ICONS = (("icon", "icon-small.png", (148, 125)),
+         ("preview-icon", "icon-large.png", (750, 650)))
+PREVIEW = "preview.glb"
+
+# uploads.tsv category -> name of an existing section on the game's page.
+# Categories not listed (and not matching an existing section by name) become a new section.
+SECTION_ALIASES = {
+    "playable characters": "Main Playable Characters",
+    "summons": "Eidolon",
+}
+
+DEFAULT_NOTES = ""
+
+
+# ---------------------------------------------------------------- table
+
+def read_table(path):
+    """Rows of the table as dicts, keyed by the header row's (lowercase) column names."""
+    rows = []
+    header = None
+    with open(path, encoding="utf-8-sig") as f:
+        for line in f:
+            line = line.rstrip("\r\n")
+            if not line.strip() or line.startswith("#"):
+                continue
+            cells = line.split("\t")
+            if header is None:
+                names = [c.strip().lower() for c in cells]
+                if "folder" in names:
+                    header = names
+                    continue
+                header = ["category", "name", "folder"]
+            row = {h: (cells[i].strip() if i < len(cells) else "") for i, h in enumerate(header)}
+            rows.append(row)
+    return rows
+
+
+def read_done(path):
+    done = set()
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.strip() and not line.startswith("#"):
+                    done.add(line.split("\t")[0].strip())
+    return done
+
+
+def log_done(path, folder, status, location):
+    new = not os.path.exists(path)
+    with open(path, "a", encoding="utf-8") as f:
+        if new:
+            f.write("folder\ttime\thttp_status\tredirect\n")
+        f.write("%s\t%s\t%s\t%s\n" % (folder, datetime.datetime.now().isoformat(timespec="seconds"),
+                                      status, location))
+
+
+# ---------------------------------------------------------------- login
+
+def read_auth(path):
+    """Cookie and User-Agent from a pasted 'Copy as cURL' command or plain header lines."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    cookie = agent = None
+    for m in re.finditer(r"""(?im)(?:-H\s+['"]|^\s*)(cookie|user-agent)\s*:\s*([^'"\r\n]+)""", text):
+        if m.group(1).lower() == "cookie":
+            cookie = m.group(2).strip()
+        else:
+            agent = m.group(2).strip()
+    m = re.search(r"""(?:^|\s)(?:-b|--cookie)\s+(['"])(.*?)\1""", text, re.S)
+    if m and not cookie:
+        cookie = m.group(2).strip()
+    m = re.search(r"""(?:^|\s)(?:-A|--user-agent)\s+(['"])(.*?)\1""", text, re.S)
+    if m and not agent:
+        agent = m.group(2).strip()
+    if not cookie:
+        sys.exit("%s: no Cookie header found." % path)
+    if not agent:
+        sys.exit("%s: no User-Agent header found (the site's Cloudflare cookie only works "
+                 "with the browser's own User-Agent)." % path)
+    return cookie, agent
+
+
+def curl_config(cookie, agent, referer=None):
+    """curl options passed on stdin (-K -), so the cookies don't show up in the process list."""
+    def q(s):
+        return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    lines = ["header = " + q("Cookie: " + cookie), "user-agent = " + q(agent)]
+    if referer:
+        lines.append("referer = " + q(referer))
+        lines.append("header = " + q("Origin: " + SITE))
+    return "\n".join(lines) + "\n"
+
+
+def run_curl(args, config):
+    p = subprocess.run(["curl", "-sS", "-K", "-"] + args, input=config.encode(),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return p.returncode, p.stdout, p.stderr.decode(errors="replace").strip()
+
+
+def looks_blocked(body):
+    # Cloudflare's challenge page (normal pages also load a challenge-platform script)
+    return "<title>Just a moment...</title>" in body or "cf-chl-opt" in body
+
+
+def fetch_form(cookie, agent):
+    """The upload page: checks the login, gives the session_key and the existing sections."""
+    code, out, err = run_curl(["-w", "\n%{http_code}", FORM_PAGE], curl_config(cookie, agent))
+    if code:
+        sys.exit("Could not load %s: %s" % (FORM_PAGE, err))
+    body, _, status = out.decode("utf-8", "replace").rpartition("\n")
+    if looks_blocked(body):
+        sys.exit("Cloudflare blocked the request (HTTP %s). Copy fresh headers from the browser "
+                 "into %s and try again." % (status, AUTH))
+    if status != "200":
+        sys.exit("Loading the upload page gave HTTP %s." % status)
+    m = re.search(r'name="session_key"[^>]*value="([^"]*)"', body) \
+        or re.search(r'value="([^"]*)"[^>]*name="session_key"', body)
+    key = m.group(1) if m else ""
+    if not key:  # the site's own script uses the "session" cookie's value
+        m = re.search(r"(?:^|;\s*)session=([A-Za-z0-9]+)", cookie)
+        key = m.group(1) if m else ""
+    if not key or 'id="addasset"' not in body:
+        sys.exit("The upload page has no upload form: are the cookies from a logged-in browser?")
+    sections = {}
+    m = re.search(r'<select name="section".*?</select>', body, re.S)
+    for value, label in re.findall(r'<option value="(\d+)"[^>]*>([^<]*)</option>', m.group(0) if m else ""):
+        sections[html.unescape(label).strip().lower()] = (value, html.unescape(label).strip())
+    return key, sections
+
+
+# ---------------------------------------------------------------- checks
+
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    return struct.unpack(">II", head[16:24])
+
+
+def resolve_section(category, sections):
+    """(section, section-new, label) for a category."""
+    key = category.strip().lower()
+    key = SECTION_ALIASES.get(key, key).lower()
+    if key in sections:
+        value, label = sections[key]
+        return value, "", label
+    return "new", category.strip(), "NEW: " + category.strip()
+
+
+def prepare(row, sections, args):
+    """The form for one row, or raises ValueError with the reason it can't be sent."""
+    folder = row.get("folder", "").strip().strip("/")
+    name = row.get("name", "").strip()
+    category = row.get("category", "").strip()
+    if not name:
+        raise ValueError("no name")
+    if not category:
+        raise ValueError("no category")
+    if not os.path.isdir(folder):
+        raise ValueError("folder not found")
+    zip_path = folder + ".zip"
+    if not os.path.isfile(zip_path):
+        raise ValueError("%s not found (run zip.sh first)" % zip_path)
+    if os.path.getsize(zip_path) > MAX_ZIP:
+        raise ValueError("%s is over 250 MB" % zip_path)
+    if os.path.getmtime(zip_path) < os.path.getmtime(folder):
+        print("  warning: %s is older than its folder; run zip.sh again?" % zip_path)
+
+    files = [("asset", zip_path, "application/zip")]
+    for field, fname, size in ICONS:
+        path = os.path.join(folder, fname)
+        if not os.path.isfile(path):
+            print("  warning: no %s" % fname)
+            continue
+        got = png_size(path)
+        if got != size:
+            raise ValueError("%s is %s, should be a %dx%d PNG" % (fname, "x".join(map(str, got)) if got else "not a PNG", *size))
+        files.append((field, path, "image/png"))
+    glb = os.path.join(folder, PREVIEW)
+    if os.path.isfile(glb):
+        files.append(("preview-model", glb, "model/gltf-binary"))
+    else:
+        print("  warning: no %s" % PREVIEW)
+
+    section, section_new, label = resolve_section(category, sections)
+    fields = [("name", name), ("section", section)]
+    if section_new:
+        fields.append(("section-new", section_new))
+    credits = row.get("credits", "") or args.credits
+    if credits:
+        fields.append(("credits", credits))
+    for tag in re.split(r"[,\s]+", row.get("tags", "")):
+        if tag:
+            if not tag.isdigit():
+                raise ValueError("tag %r is not a tag ID" % tag)
+            fields.append(("atags[]", tag))
+    notes = row.get("notes", "") or args.notes
+    if notes:
+        fields.append(("notes", notes.replace("\\n", "\n")))
+    return folder, fields, files, label
+
+
+def file_arg(field, path, mime):
+    # quoted so that commas, semicolons and spaces in paths are taken literally
+    p = path.replace("\\", "\\\\").replace('"', '\\"')
+    return "%s=@\"%s\";type=%s" % (field, p, mime)
+
+
+# ---------------------------------------------------------------- upload
+
+def upload(folder, fields, files, key, cookie, agent):
+    """Sends the form; returns (http status, redirect URL, response body)."""
+    args = ["-w", "\n%{http_code}\t%{redirect_url}", POST_URL]
+    for k, v in fields + [("session_key", key)] + list(FIXED_FIELDS.items()):
+        args += ["--form-string", "%s=%s" % (k, v)]
+    for field, path, mime in files:
+        args += ["-F", file_arg(field, path, mime)]
+    code, out, err = run_curl(args, curl_config(cookie, agent, FORM_PAGE))
+    if code:
+        raise RuntimeError("curl failed: %s" % err)
+    body, _, tail = out.decode("utf-8", "replace").rpartition("\n")
+    status, _, location = tail.partition("\t")
+    os.makedirs(RESPONSES, exist_ok=True)
+    with open(os.path.join(RESPONSES, folder.replace("/", "__") + ".html"), "w", encoding="utf-8") as f:
+        f.write(body)
+    return status, location, body
+
+
+def page_message(body):
+    """Short readable text from an HTML response (error messages, mostly)."""
+    m = re.search(r'class="[^"]*(?:error|warning|success|notice)[^"]*"[^>]*>(.*?)</', body, re.S | re.I)
+    text = m.group(1) if m else body
+    text = re.sub(r"<(script|style).*?</\1>", " ", text, flags=re.S | re.I)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+    return re.sub(r"\s+", " ", text).strip()[:300]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("prefix", nargs="?", default="", help="only folders starting with this path, e.g. ENEMY")
+    ap.add_argument("--table", default=TABLE)
+    ap.add_argument("--auth", default=AUTH, help="file with your Cookie and User-Agent headers")
+    ap.add_argument("--dry-run", action="store_true", help="check every row and show what would be sent")
+    ap.add_argument("--offline", action="store_true",
+                    help="with --dry-run: don't load the upload page (all categories shown as new sections)")
+    ap.add_argument("--limit", type=int, default=0, help="stop after sending this many")
+    ap.add_argument("--delay", type=float, default=20, help="seconds between uploads (default 20)")
+    ap.add_argument("--notes", default=DEFAULT_NOTES, help="notes for every submission (a notes column overrides it)")
+    ap.add_argument("--notes-file", help="read --notes from a file")
+    ap.add_argument("--credits", default="", help="contributors for every submission")
+    args = ap.parse_args()
+    if args.notes_file:
+        with open(args.notes_file, encoding="utf-8") as f:
+            args.notes = f.read().strip()
+    if args.offline and not args.dry_run:
+        ap.error("--offline only works with --dry-run")
+
+    rows = read_table(args.table)
+    prefix = args.prefix.strip("/")
+    if prefix:
+        rows = [r for r in rows if r.get("folder", "").strip("/") == prefix
+                or r.get("folder", "").startswith(prefix + "/")]
+    done = read_done(DONE_LOG)
+    todo = [r for r in rows if r.get("folder", "").strip().strip("/") not in done]
+    print("%d row(s), %d already uploaded, %d to go." % (len(rows), len(rows) - len(todo), len(todo)))
+
+    if args.offline:
+        key, sections, cookie, agent = "", {}, "", ""
+    else:
+        cookie, agent = read_auth(args.auth)
+        key, sections = fetch_form(cookie, agent)
+        print("Logged in. Existing sections: %s" % ", ".join(v[1] for v in sections.values()))
+
+    sent = failed = skipped = 0
+    new_sections = {}
+    for row in todo:
+        if args.limit and sent >= args.limit:
+            break
+        folder = row.get("folder", "").strip().strip("/")
+        if not row.get("name", "").strip():
+            skipped += 1
+            continue
+        print("%s  ->  %s" % (folder, row.get("name", "")))
+        try:
+            folder, fields, files, label = prepare(row, sections, args)
+        except ValueError as e:
+            print("  skipped: %s" % e)
+            skipped += 1
+            continue
+        if label.startswith("NEW: "):
+            new_sections[label[5:]] = new_sections.get(label[5:], 0) + 1
+        print("  section: %s;  files: %s" % (label, ", ".join(os.path.basename(p) for _, p, _ in files)))
+        if args.dry_run:
+            sent += 1
+            continue
+        if sent:
+            time.sleep(args.delay)
+        try:
+            status, location, body = upload(folder, fields, files, key, cookie, agent)
+        except RuntimeError as e:
+            print("  FAILED: %s" % e)
+            failed += 1
+            break
+        if looks_blocked(body):
+            print("  FAILED: Cloudflare blocked the upload (HTTP %s). Copy fresh headers into %s." % (status, args.auth))
+            failed += 1
+            break
+        if status not in ("200", "301", "302", "303") or "login" in location.lower():
+            print("  FAILED: HTTP %s %s  %s" % (status, location, page_message(body)))
+            failed += 1
+            break
+        log_done(DONE_LOG, folder, status, location)
+        sent += 1
+        print("  sent: HTTP %s%s" % (status, ("  ->  " + location) if location else ""))
+        msg = page_message(body)
+        if msg and status == "200":
+            print("  site says: %s" % msg)
+
+    verb = "would be sent" if args.dry_run else "sent"
+    print("\n%d %s, %d skipped, %d failed." % (sent, verb, skipped, failed))
+    if new_sections:
+        print("New sections requested: " + ", ".join("%s (%d)" % kv for kv in sorted(new_sections.items())))
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
