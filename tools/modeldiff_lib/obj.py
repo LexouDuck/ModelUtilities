@@ -1,27 +1,30 @@
 """Wavefront .obj (and its .mtl material libraries)."""
-import os
+from __future__ import annotations
 
-from . import Mesh, Model, basename, find_file, nums
+import os
+from typing import Iterator, Sequence
+
+from . import Material, Mesh, Model, Point, basename, find_file, nums
 
 # MTL texture maps -> property names
-MAPS = {
+MAPS: dict[str, str] = {
     'map_kd': 'color map', 'map_ka': 'ambient map', 'map_ks': 'specular map', 'map_ns': 'shininess map',
     'map_d': 'opacity map', 'map_tr': 'transparency map', 'map_bump': 'bump map', 'bump': 'bump map',
     'norm': 'normal map', 'map_kn': 'normal map', 'map_ke': 'emissive map', 'disp': 'displacement map',
     'decal': 'decal map', 'refl': 'reflection map', 'map_pr': 'roughness map', 'map_pm': 'metallic map',
     'map_ps': 'sheen map', 'map_aat': 'anti-aliasing map',
 }
-VALUES = {
+VALUES: dict[str, str] = {
     'kd': 'color', 'ka': 'ambient', 'ks': 'specular', 'ke': 'emissive', 'ns': 'shininess',
     'd': 'opacity', 'tr': 'transparency', 'illum': 'illumination model', 'ni': 'refraction index',
     'tf': 'transmission filter', 'pr': 'roughness', 'pm': 'metallic', 'ps': 'sheen', 'pc': 'clearcoat',
 }
 # number of arguments of the texture map options
-MAP_OPTIONS = {'-blendu': 1, '-blendv': 1, '-bm': 1, '-boost': 1, '-cc': 1, '-clamp': 1, '-imfchan': 1,
+MAP_OPTIONS: dict[str, int] = {'-blendu': 1, '-blendv': 1, '-bm': 1, '-boost': 1, '-cc': 1, '-clamp': 1, '-imfchan': 1,
                '-mm': 2, '-o': 3, '-s': 3, '-t': 3, '-texres': 1, '-type': 1}
 
 
-def _float(text):
+def _float(text: str) -> float:
     """Lenient float(): '1.5', '3.1+e2' (written by some exporters), garbage -> 0.0"""
     try:
         return float(text)
@@ -32,7 +35,7 @@ def _float(text):
             return 0.0
 
 
-def _number(text):
+def _number(text: str) -> bool:
     try:
         float(text)
         return True
@@ -40,12 +43,13 @@ def _number(text):
         return False
 
 
-def _map(tokens):
+def _map(tokens: Sequence[str]) -> tuple[str, str]:
     """'-s 2 2 1 -clamp on tex.png' -> ('tex.png', '-s 2 2 1 -clamp on')"""
-    options, i = [], 0
+    options: list[str] = []
+    i = 0
     while i < len(tokens) and tokens[i].lower() in MAP_OPTIONS:
         n = MAP_OPTIONS[tokens[i].lower()]
-        args = []
+        args: list[str] = []
         for tok in tokens[i + 1:i + 1 + n]:
             if n == 3 and not _number(tok):   # -o / -s / -t take 1 to 3 numbers
                 break
@@ -55,7 +59,7 @@ def _map(tokens):
     return ' '.join(tokens[i:]), ' '.join(options)
 
 
-def _lines(path):
+def _lines(path: str) -> Iterator[str]:
     """Logical lines (with '\\' continuations joined), without comments."""
     with open(path, 'r', encoding='utf-8', errors='replace') as f:
         pending = ''
@@ -68,9 +72,9 @@ def _lines(path):
             yield line
 
 
-def parse_mtl(path, model):
+def parse_mtl(path: str, model: Model) -> None:
     """Add the materials (and their textures) of a .mtl file to model."""
-    mat = None
+    mat: Material | None = None
     folder = os.path.dirname(os.path.abspath(path))
     for line in _lines(path):
         line = line.split('#', 1)[0].strip() if not line.lstrip().startswith('#') else ''
@@ -96,28 +100,31 @@ def parse_mtl(path, model):
                 mat[VALUES[key]] = rest
 
 
-def read_mtl(path):
+def read_mtl(path: str) -> Model:
     model = Model(path, 'Wavefront MTL')
     parse_mtl(path, model)
     return model
 
 
-def read_obj(path):
+def read_obj(path: str) -> Model:
     model = Model(path, 'Wavefront OBJ')
-    positions, has_colors = [], False
+    positions: list[Point] = []
+    has_colors = False
     uvs = normals = 0
     lines = list(_lines(path))
     group_key = 'o' if any(l.startswith('o ') for l in lines) else 'g'
-    header = []
-    mesh, used, smooth = None, {}, False
+    header: list[str] = []
+    mesh: Mesh | None = None
+    used: dict[int, int] = {}      # index in the file -> index in the mesh
+    smooth = False
     curves = lines_count = points = 0
-    mtllibs = []
+    mtllibs: list[str] = []
 
-    def start(name):
+    def start(name: str) -> Mesh:
         nonlocal mesh, used
         mesh = Mesh(name or '(unnamed)')
         used = {}
-        model.add_mesh(mesh)
+        return model.add_mesh(mesh)
 
     for line in lines:
         stripped = line.strip()
@@ -143,7 +150,7 @@ def read_obj(path):
             smooth = False
         elif key in ('f', 'fo'):
             if mesh is None:
-                start('(default)')
+                mesh = start('(default)')
             corners = rest.split()
             if len(corners) < 3:
                 continue
@@ -167,7 +174,7 @@ def read_obj(path):
                 mesh.attributes.add('smoothing groups')
         elif key == 'usemtl':
             if mesh is None:
-                start('(default)')
+                mesh = start('(default)')
             if rest not in mesh.materials:
                 mesh.materials.append(rest)
         elif key == 's':

@@ -12,13 +12,19 @@ with everything in full:
 4. the rest, by content (fingerprints computed once per part: counts, hashes...): identical content
    whatever the names, or similar content with a similar name.
 """
+from __future__ import annotations
+
 import re
 from difflib import SequenceMatcher
+from typing import Callable, Mapping, Sequence, Tuple
+
+Change = Tuple[Tuple[str, str], ...]   # the parts of a name that changed: ((old part, new part), ...)
+Rename = Tuple[str, str, str]          # (kind of part, old name, new name)
 
 _TOKENS = re.compile(r'[A-Za-z]+|\d+|[^A-Za-z\d]')
 
 
-def change(old, new):
+def change(old: str, new: str) -> Change:
     """The parts of a name that changed: ('A_002_IDLE', 'A_003_IDLE') -> (('002', '003'),)"""
     ta, tb = _TOKENS.findall(old), _TOKENS.findall(new)
     sm = SequenceMatcher(None, ta, tb, autojunk=False)
@@ -26,23 +32,26 @@ def change(old, new):
                  for op, i1, i2, j1, j2 in sm.get_opcodes() if op != 'equal')
 
 
-def without_stem(name, stem):
+def without_stem(name: str, stem: str) -> str:
     """The name in lower case, with the file's own name (stem) replaced by a placeholder"""
     name = name.lower()
     return name.replace(stem.lower(), '\0') if len(stem) >= 4 else name
 
 
-def match(names_a, names_b, stem_a='', stem_b='', key=None, content=None, seed=None, min_similarity=0.6):
+def match(names_a: Sequence[str], names_b: Sequence[str], stem_a: str = '', stem_b: str = '',
+          key: Callable[[str], str] | None = None, content: Callable[[str, str], float] | None = None,
+          seed: Mapping[str, str] | None = None, min_similarity: float = 0.6) -> dict[str, str]:
     """Pair the names of a with the names of b. -> {name in a: name in b} (unpaired names are left out)
 
     key(name): what makes 2 names the same (step 2), e.g. a texture's name without its extension.
     content(a_name, b_name): similarity of the 2 parts' contents, from 0 to 1 (1: identical); only
     called for the names left after steps 1 to 3.
     seed: pairs already known (e.g. the nodes of meshes that were paired)."""
-    key = key or (lambda n: n)
-    mapping, used = {}, set()
+    key_of: Callable[[str], str] = key or (lambda n: n)
+    mapping: dict[str, str] = {}
+    used: set[str] = set()
 
-    def pair(x, y):
+    def pair(x: str, y: str) -> None:
         mapping[x] = y
         used.add(y)
 
@@ -54,28 +63,29 @@ def match(names_a, names_b, stem_a='', stem_b='', key=None, content=None, seed=N
         if x not in mapping and x in set_b and x not in used:
             pair(x, x)
 
-    def left():
+    def left() -> tuple[list[str], list[str]]:
         return [x for x in names_a if x not in mapping], [y for y in names_b if y not in used]
 
     # 2. same name without the files' own names
     ra, rb = left()
     if ra and rb:
-        by_key = {}
+        by_key: dict[str, list[str]] = {}
         for y in rb:
-            by_key.setdefault(without_stem(key(y), stem_b), []).append(y)
+            by_key.setdefault(without_stem(key_of(y), stem_b), []).append(y)
         for x in ra:
-            ys = by_key.get(without_stem(key(x), stem_a))
+            ys = by_key.get(without_stem(key_of(x), stem_a))
             if ys:
                 pair(x, ys.pop(0))
 
     # 3. systematic renames
     ra, rb = left()
     if ra and rb:
-        best = {}
-        sm = SequenceMatcher(autojunk=False)
+        best: dict[str, tuple[float, str, Change]] = {}
+        sm: SequenceMatcher[str] = SequenceMatcher(autojunk=False)
         for x in ra:
             sm.set_seq2(x.lower())
-            top_ratio, top = min_similarity, None
+            top_ratio: float = min_similarity
+            top: str | None = None
             for y in rb:
                 sm.set_seq1(y.lower())
                 # quick upper bounds first: most pairs stop here
@@ -86,7 +96,7 @@ def match(names_a, names_b, stem_a='', stem_b='', key=None, content=None, seed=N
                     top_ratio, top = r, y
             if top is not None:
                 best[x] = (top_ratio, top, change(x, top))
-        counts = {}
+        counts: dict[Change, int] = {}
         for _r, _y, ch in best.values():
             counts[ch] = counts.get(ch, 0) + 1
         for x, (_r, y, ch) in sorted(best.items(), key=lambda kv: -kv[1][0]):
@@ -96,7 +106,7 @@ def match(names_a, names_b, stem_a='', stem_b='', key=None, content=None, seed=N
     # 4. by content
     ra, rb = left()
     if ra and rb and content is not None:
-        candidates = []
+        candidates: list[tuple[tuple[bool, float], str, str]] = []
         many = len(ra) * len(rb) > 20000
         sm = SequenceMatcher(autojunk=False)
         for x in ra:
@@ -116,10 +126,11 @@ def match(names_a, names_b, stem_a='', stem_b='', key=None, content=None, seed=N
     return mapping
 
 
-def rename_groups(renames, stem_a, stem_b):
+def rename_groups(renames: Sequence[Rename], stem_a: str,
+                  stem_b: str) -> list[tuple[str, list[Rename]]]:
     """[(kind, old, new)] -> [(description of the change, [(kind, old, new)...])], grouped by how the
     names changed, biggest groups first"""
-    groups = {}
+    groups: dict[str, list[Rename]] = {}
     for kind, old, new in renames:
         if len(stem_a) >= 4 and old.lower().replace(stem_a.lower(), stem_b.lower()) == new.lower():
             how = f"'{stem_a}' -> '{stem_b}'"

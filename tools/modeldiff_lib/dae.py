@@ -1,9 +1,17 @@
 """COLLADA .dae (1.4 and 1.5)."""
+from __future__ import annotations
+
 import xml.etree.ElementTree as ET
 
 import os
+from typing import List, Tuple, Union
 
-from . import Mesh, Model, basename, find_file, keyframes, nums, transform_text
+from . import Channel, Material, Mesh, Model, basename, find_file, keyframes, nums, transform_text
+
+Element = ET.Element
+# a <controller>: ('skin', geometry or controller it applies to, joint names)
+#              or ('morph', geometry or controller it applies to, number of morph targets)
+Controller = Tuple[str, str, Union[List[str], int]]
 
 CHANNELS = ('emission', 'ambient', 'diffuse', 'specular', 'shininess', 'reflective', 'reflectivity',
             'transparent', 'transparency', 'index_of_refraction')
@@ -13,19 +21,19 @@ COLORS = ('emission', 'ambient', 'diffuse', 'specular', 'reflective', 'transpare
 PRIMITIVES = ('triangles', 'polylist', 'polygons', 'tristrips', 'trifans', 'lines', 'linestrips')
 
 
-def _strip_ns(root):
+def _strip_ns(root: Element) -> Element:
     for el in root.iter():
         if isinstance(el.tag, str) and '}' in el.tag:
             el.tag = el.tag.split('}', 1)[1]
     return root
 
 
-def _ref(url):
+def _ref(url: str | None) -> str:
     return (url or '').lstrip('#')
 
 
-def _floats(text):
-    out = []
+def _floats(text: str | None) -> list[float]:
+    out: list[float] = []
     for tok in (text or '').split():
         try:
             out.append(float(tok))
@@ -34,24 +42,24 @@ def _floats(text):
     return out
 
 
-def _ints(text):
+def _ints(text: str | None) -> list[int]:
     return [int(t) for t in (text or '').split()]
 
 
-def _name(el):
+def _name(el: Element) -> str:
     return el.get('name') or el.get('id') or el.get('sid') or '(unnamed)'
 
 
 class _Doc:
-    def __init__(self, root):
+    def __init__(self, root: Element) -> None:
         self.root = root
         self.ids = {el.get('id'): el for el in root.iter() if el.get('id')}
 
-    def get(self, url):
+    def get(self, url: str | None) -> Element | None:
         return self.ids.get(_ref(url))
 
 
-def _image_ref(image):
+def _image_ref(image: Element | None) -> str | None:
     """The file path an <image> points to, as written."""
     if image is None:
         return None
@@ -64,16 +72,17 @@ def _image_ref(image):
     return None
 
 
-def _image_path(doc, image):
+def _image_path(doc: _Doc, image: Element | None) -> str | None:
     ref = _image_ref(image)
     return basename(ref) if ref else None
 
 
-def _texture(doc, effect, tex_el):
+def _texture(doc: _Doc, effect: Element, tex_el: Element) -> str:
     """<texture texture="sampler-sid"> -> 'image.png [nearest, mirror]'"""
     sid = tex_el.get('texture')
     params = {p.get('sid'): p for p in effect.iter('newparam')}
-    filters, image = [], None
+    filters: list[str] = []
+    image: Element | None = None
     sampler = params.get(sid)
     if sampler is not None:
         s2d = sampler.find('sampler2D')
@@ -96,8 +105,8 @@ def _texture(doc, effect, tex_el):
     return path + (f' [{", ".join(filters)}]' if filters else '')
 
 
-def _effect(doc, effect, model):
-    desc = {}
+def _effect(doc: _Doc, effect: Element, model: Model) -> Material:
+    desc: Material = {}
     tech = effect.find('profile_COMMON/technique')
     if tech is None:
         profiles = [c.tag for c in effect if c.tag.startswith('profile_')]
@@ -123,25 +132,25 @@ def _effect(doc, effect, model):
         if flt is not None:
             desc[name] = nums(_floats(flt.text))
         if ch == 'transparent' and el.get('opaque'):
-            desc['transparency mode'] = el.get('opaque')
+            desc['transparency mode'] = el.get('opaque', '')
     for el in effect.iter('double_sided'):
         desc['double sided'] = (el.text or '').strip()
     return desc
 
 
-def _geometry(doc, geom):
+def _geometry(doc: _Doc, geom: Element) -> tuple[Mesh, list[str | None]]:
     """-> Mesh (without a name yet) and its primitives' material symbols"""
     mesh = Mesh(_name(geom))
     m = geom.find('mesh')
     if m is None:
         return mesh, []
-    sources = {}
+    sources: dict[str | None, tuple[list[float], int]] = {}   # id -> (values, stride)
     for src in m.findall('source'):
         arr = src.find('float_array')
         acc = src.find('technique_common/accessor')
         stride = int(acc.get('stride', 1)) if acc is not None else 1
         sources[src.get('id')] = (_floats(arr.text) if arr is not None else [], stride)
-    vert_inputs = {}
+    vert_inputs: dict[str | None, str] = {}   # semantic -> source id
     verts = m.find('vertices')
     if verts is not None:
         for inp in verts.findall('input'):
@@ -155,8 +164,8 @@ def _geometry(doc, geom):
         mesh.attributes.add('normals')
     if 'COLOR' in vert_inputs:
         mesh.attributes.add('colors')
-    symbols = []
-    uv_sets = set()
+    symbols: list[str | None] = []
+    uv_sets: set[str] = set()
     for prim in m:
         if prim.tag not in PRIMITIVES:
             continue
@@ -194,17 +203,20 @@ def _geometry(doc, geom):
     return mesh, symbols
 
 
-def _transform(node):
-    parts = []
+def _transform(node: Element) -> str:
+    parts: list[str] = []
     for c in node:
         if c.tag in ('matrix', 'translate', 'rotate', 'scale', 'lookat', 'skew'):
             parts.append(f'{c.tag} ' + nums(_floats(c.text), 4))
     return transform_text(*parts)
 
 
-def _times(doc, anim_el):
+def _times(doc: _Doc, anim_el: Element) -> tuple[float | None, float | None, int, list[Channel]]:
     """(start, end, channels, [(times, values) of each channel]) of an <animation> and its children"""
-    start, end, channels, keys = None, None, 0, []
+    start: float | None = None
+    end: float | None = None
+    channels = 0
+    keys: list[Channel] = []
     for anim in anim_el.iter('animation'):
         samplers = {s.get('id'): s for s in anim.findall('sampler')}
         for ch in anim.findall('channel'):
@@ -212,7 +224,7 @@ def _times(doc, anim_el):
             sampler = samplers.get(_ref(ch.get('source')))
             if sampler is None:
                 continue
-            arrays = {}
+            arrays: dict[str | None, list[float]] = {}
             for inp in sampler.findall('input'):
                 src = doc.get(inp.get('source'))
                 arrays[inp.get('semantic')] = _floats(src.findtext('float_array')) if src is not None else []
@@ -224,7 +236,7 @@ def _times(doc, anim_el):
     return start, end, channels, keys
 
 
-def read_dae(path):
+def read_dae(path: str) -> Model:
     root = _strip_ns(ET.parse(path).getroot())
     doc = _Doc(root)
     model = Model(path, f'COLLADA {root.get("version", "?")}')
@@ -240,7 +252,7 @@ def read_dae(path):
         if up:
             model.info['up axis'] = up.strip().replace('_UP', '')
     # materials
-    mat_names = {}
+    mat_names: dict[str | None, str] = {}   # material id -> name
     for mat in root.iter('material'):
         name = _name(mat)
         mat_names[mat.get('id')] = name
@@ -253,13 +265,13 @@ def read_dae(path):
         if ref:
             model.add_texture(basename(ref), path=find_file(folder, ref))
     # controllers: skins and morphs
-    controllers = {}
+    controllers: dict[str | None, Controller] = {}
     for ctrl in root.iter('controller'):
         skin, morph = ctrl.find('skin'), ctrl.find('morph')
         if skin is not None:
-            joints = []
+            joints: list[str] = []
             for src in skin.findall('source'):
-                arr = src.find('Name_array')
+                arr: Element | None = src.find('Name_array')
                 if arr is None:
                     arr = src.find('IDREF_array')
                 if arr is not None and not joints:
@@ -270,12 +282,12 @@ def read_dae(path):
             n = 0
             for inp in (targets.findall('input') if targets is not None else []):
                 if inp.get('semantic') == 'MORPH_TARGET':
-                    src = doc.get(inp.get('source'))
-                    arr = src.find('IDREF_array') if src is not None else None
+                    target_src = doc.get(inp.get('source'))
+                    arr = target_src.find('IDREF_array') if target_src is not None else None
                     n = int(arr.get('count', len((arr.text or '').split()))) if arr is not None else n
             controllers[ctrl.get('id')] = ('morph', _ref(morph.get('source')), n)
 
-    def resolve(ctrl_id):
+    def resolve(ctrl_id: str) -> tuple[str, bool, int]:
         """controller -> (geometry id, skinned, morphs)"""
         skinned, morphs, seen = False, 0, set()
         while ctrl_id in controllers and ctrl_id not in seen:
@@ -283,22 +295,22 @@ def read_dae(path):
             kind, source, extra = controllers[ctrl_id]
             if kind == 'skin':
                 skinned = True
-            else:
+            elif isinstance(extra, int):
                 morphs += extra
             ctrl_id = source
         return ctrl_id, skinned, morphs
 
     # the visual scene
-    scene = None
+    scene: Element | None = None
     inst = root.find('scene/instance_visual_scene')
     if inst is not None:
         scene = doc.get(inst.get('url'))
     if scene is None:
         scene = next(root.iter('visual_scene'), None)
-    bones = []
+    bones: list[str] = []
     cameras = lights = 0
 
-    def walk(node, parent):
+    def walk(node: Element, parent: str | None) -> None:
         nonlocal cameras, lights
         name = _name(node)
         model.add_node(name, parent, _transform(node))
@@ -339,7 +351,7 @@ def read_dae(path):
     # bones: JOINT nodes, else the joints that skins name
     if not bones:
         for kind, _src, extra in controllers.values():
-            if kind == 'skin':
+            if kind == 'skin' and isinstance(extra, list):
                 bones += [j for j in extra if j not in bones]
     model.bones = bones
     if cameras:
@@ -350,20 +362,22 @@ def read_dae(path):
     clips = list(root.iter('animation_clip'))
     if clips:
         for clip in clips:
-            channels, keys = 0, []
+            channels = 0
+            keys: list[Channel] = []
             for ia in clip.findall('instance_animation'):
                 a = doc.get(ia.get('url'))
                 if a is not None:
                     _s, _e, n, k = _times(doc, a)
                     channels += n
                     keys += k
-            start, end = clip.get('start'), clip.get('end')
-            length = float(end) - float(start or 0) if end is not None else None
+            clip_start, clip_end = clip.get('start'), clip.get('end')
+            length = float(clip_end) - float(clip_start or 0) if clip_end is not None else None
             model.animations[_name(clip)] = (length, channels, keyframes(keys))
     else:
         lib = root.find('library_animations')
         if lib is not None and len(lib):
             start, end, channels, keys = _times(doc, lib)
-            model.animations['(scene animation)'] = ((end - start) if start is not None else None, channels,
+            model.animations['(scene animation)'] = ((end - start) if start is not None and end is not None else None,
+                                                     channels,
                                                      keyframes(keys))
     return model

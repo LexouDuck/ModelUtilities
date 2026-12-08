@@ -1,50 +1,58 @@
 """glTF 2.0: .gltf (embedded or external buffers) and .glb."""
+from __future__ import annotations
+
 import base64
 import json
 import os
 import struct
 import urllib.parse
+from typing import Any, Dict
 
-from . import Mesh, Model, basename, find_file, keyframes, nums, size_text, transform_text
+from . import Channel, Material, Mesh, Model, basename, find_file, keyframes, nums, size_text, transform_text
 
-COMPONENTS = {5120: ('b', 1), 5121: ('B', 1), 5122: ('h', 2), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}
-SIZES = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT2': 4, 'MAT3': 9, 'MAT4': 16}
-FILTERS = {9728: 'nearest', 9729: 'linear', 9984: 'nearest mipmap nearest', 9985: 'linear mipmap nearest',
-           9986: 'nearest mipmap linear', 9987: 'linear mipmap linear'}
-WRAPS = {10497: 'repeat', 33648: 'mirror', 33071: 'clamp'}
-TEXTURE_SLOTS = (('pbrMetallicRoughness', 'baseColorTexture', 'color map'),
-                 ('pbrMetallicRoughness', 'metallicRoughnessTexture', 'metallic/roughness map'),
-                 (None, 'normalTexture', 'normal map'), (None, 'occlusionTexture', 'occlusion map'),
-                 (None, 'emissiveTexture', 'emissive map'))
+Json = Dict[str, Any]   # a JSON object of the file
+
+COMPONENTS: dict[int, tuple[str, int]] = {   # componentType -> (struct code, bytes)
+    5120: ('b', 1), 5121: ('B', 1), 5122: ('h', 2), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}
+SIZES: dict[str, int] = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT2': 4, 'MAT3': 9, 'MAT4': 16}
+FILTERS: dict[int, str] = {9728: 'nearest', 9729: 'linear', 9984: 'nearest mipmap nearest',
+                           9985: 'linear mipmap nearest', 9986: 'nearest mipmap linear', 9987: 'linear mipmap linear'}
+WRAPS: dict[int, str] = {10497: 'repeat', 33648: 'mirror', 33071: 'clamp'}
+TEXTURE_SLOTS: tuple[tuple[str | None, str, str], ...] = (   # (parent object, texture key, label)
+    ('pbrMetallicRoughness', 'baseColorTexture', 'color map'),
+    ('pbrMetallicRoughness', 'metallicRoughnessTexture', 'metallic/roughness map'),
+    (None, 'normalTexture', 'normal map'), (None, 'occlusionTexture', 'occlusion map'),
+    (None, 'emissiveTexture', 'emissive map'))
 
 
 class _Gltf:
-    def __init__(self, path):
+    def __init__(self, path: str) -> None:
         self.path = path
         self.folder = os.path.dirname(os.path.abspath(path))
         with open(path, 'rb') as f:
             data = f.read()
-        self.bin = None
+        self.bin: bytes | None = None
+        json_data: Json | None = None
         if data[:4] == b'glTF':
             _magic, self.version, length = struct.unpack_from('<4sII', data, 0)
             pos = 12
-            self.json = None
             while pos + 8 <= min(length, len(data)):
                 size, kind = struct.unpack_from('<I4s', data, pos)
                 chunk = data[pos + 8:pos + 8 + size]
                 if kind == b'JSON':
-                    self.json = json.loads(chunk.decode('utf-8'))
+                    json_data = json.loads(chunk.decode('utf-8'))
                 elif kind == b'BIN\x00':
                     self.bin = chunk
                 pos += 8 + size + (-size % 4)
-            if self.json is None:
+            if json_data is None:
                 raise ValueError('no JSON chunk in .glb')
         else:
-            self.json = json.loads(data.decode('utf-8-sig'))
-        self.buffers = {}
-        self.missing = set()
+            json_data = json.loads(data.decode('utf-8-sig'))
+        self.json: Json = json_data
+        self.buffers: dict[int, bytes] = {}
+        self.missing: set[str] = set()   # buffer files not found
 
-    def buffer(self, index):
+    def buffer(self, index: int) -> bytes:
         if index not in self.buffers:
             buf = self.json.get('buffers', [])[index]
             uri = buf.get('uri')
@@ -63,13 +71,13 @@ class _Gltf:
             self.buffers[index] = data
         return self.buffers[index]
 
-    def accessor(self, index):
+    def accessor(self, index: int) -> list[tuple[Any, ...]]:
         """The accessor's values, as a list of tuples (or [] if its data is missing)."""
         acc = self.json['accessors'][index]
         code, width = COMPONENTS[acc['componentType']]
         n = SIZES[acc['type']]
         count = acc['count']
-        values = [(0,) * n] * count
+        values: list[tuple[Any, ...]] = [(0,) * n] * count
         if 'bufferView' in acc:
             view = self.json['bufferViews'][acc['bufferView']]
             data = self.buffer(view['buffer'])
@@ -94,7 +102,7 @@ class _Gltf:
         return values
 
 
-def _image_data(g, index):
+def _image_data(g: _Gltf, index: int) -> tuple[bytes | None, str | None]:
     """The image's bytes (embedded) or file path (external): (data, path)"""
     img = g.json.get('images', [])[index]
     uri = img.get('uri')
@@ -113,7 +121,7 @@ def _image_data(g, index):
     return None, None
 
 
-def _image_label(g, index):
+def _image_label(g: _Gltf, index: int) -> str:
     img = g.json.get('images', [])[index]
     uri = img.get('uri')
     if uri and not uri.startswith('data:'):
@@ -128,14 +136,14 @@ def _image_label(g, index):
     return f'{name} (embedded {mime or "image"}, {size_text(size)})'
 
 
-def _texture_label(g, info):
+def _texture_label(g: _Gltf, info: Json) -> str:
     tex = g.json.get('textures', [])[info['index']]
     source = tex.get('source')
     for ext in tex.get('extensions', {}).values():   # KHR_texture_basisu, EXT_texture_webp...
         if isinstance(ext, dict) and 'source' in ext:
             source = ext['source']
     label = _image_label(g, source) if source is not None else f'(texture #{info["index"]})'
-    notes = []
+    notes: list[str] = []
     if 'sampler' in tex:
         s = g.json['samplers'][tex['sampler']]
         if 'magFilter' in s:
@@ -150,8 +158,8 @@ def _texture_label(g, info):
     return label + (f' [{", ".join(notes)}]' if notes else '')
 
 
-def _material(g, mat):
-    desc = {}
+def _material(g: _Gltf, mat: Json) -> Material:
+    desc: Material = {}
     pbr = mat.get('pbrMetallicRoughness', {})
     desc['alpha mode'] = mat.get('alphaMode', 'OPAQUE').lower()
     if desc['alpha mode'] == 'mask':
@@ -178,7 +186,7 @@ def _material(g, mat):
     return desc
 
 
-def _triangles(g, prim, vertex_count):
+def _triangles(g: _Gltf, prim: Json, vertex_count: int) -> int:
     mode = prim.get('mode', 4)
     n = g.json['accessors'][prim['indices']]['count'] if 'indices' in prim else vertex_count
     if mode == 4:
@@ -188,14 +196,14 @@ def _triangles(g, prim, vertex_count):
     return 0
 
 
-def read_gltf(path):
+def read_gltf(path: str) -> Model:
     try:
         return _read(path)
     except (AttributeError, KeyError, TypeError, IndexError, ValueError) as error:
         raise ValueError(f'invalid glTF file ({type(error).__name__}: {error})') from error
 
 
-def _read(path):
+def _read(path: str) -> Model:
     g = _Gltf(path)
     j = g.json
     asset = j.get('asset', {})
@@ -215,7 +223,7 @@ def _read(path):
         model.add_texture(_image_label(g, i), data=data, path=file)
     nodes = j.get('nodes', [])
     node_names = [n.get('name') or f'node #{i}' for i, n in enumerate(nodes)]
-    parent = {}
+    parent: dict[int, int] = {}   # node index -> its parent's
     for i, n in enumerate(nodes):
         for c in n.get('children', []):
             parent[c] = i
@@ -256,7 +264,7 @@ def _read(path):
                 if name not in mesh.materials:
                     mesh.materials.append(name)
         model.add_mesh(mesh)
-    bones = []
+    bones: list[str] = []
     for skin in j.get('skins', []):
         bones += [node_names[b] for b in skin.get('joints', []) if node_names[b] not in bones]
     model.bones = bones
@@ -273,7 +281,7 @@ def _read(path):
                 end = hi[0] if end is None else max(end, hi[0])
         name = anim.get('name') or f'animation #{i}'
         samplers = anim.get('samplers', [])
-        keys = []
+        keys: list[Channel] = []
         for c in anim.get('channels', []):
             if c.get('sampler', -1) < len(samplers):
                 target = c.get('target', {})

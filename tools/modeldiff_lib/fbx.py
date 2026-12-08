@@ -1,4 +1,6 @@
 """Autodesk .fbx: binary (6.x and 7.x, including 7.5's 64-bit layout) and ASCII (6.x and 7.x)."""
+from __future__ import annotations
+
 import array
 import base64
 import binascii
@@ -7,41 +9,52 @@ import re
 import struct
 import sys
 import zlib
+from typing import Any, Dict, List, Tuple
 
-from . import Mesh, Model, basename, find_file, keyframes, nums, size_text, transform_text
+from . import Channel, Material, Mesh, Model, basename, find_file, keyframes, nums, size_text, transform_text
+
+# a node property: a number, a bool, a string, raw bytes, or an array of numbers (an array.array in binary
+# files, a list in ASCII files). Any, since which one depends on the file.
+Prop = Any
+Link = Tuple[Any, Any]   # (id of the object at the other end of a connection, connected property or None)
+ObjectInfo = Tuple["Node", str, str]   # an object: (its node, its name, its sub-type, e.g. 'Mesh')
+Props70 = Dict[str, List[Prop]]       # Properties70 / Properties60: name -> values
 
 KTIME_PER_SECOND = 46186158000
-AXES = {0: 'X', 1: 'Y', 2: 'Z'}
+AXES: dict[int, str] = {0: 'X', 1: 'Y', 2: 'Z'}
 # material properties (Properties70 names) shown, and the texture slots
 MATERIAL_PROPS = ('DiffuseColor', 'DiffuseFactor', 'AmbientColor', 'EmissiveColor', 'EmissiveFactor',
                   'SpecularColor', 'SpecularFactor', 'Shininess', 'ShininessExponent', 'ReflectionFactor',
                   'TransparentColor', 'TransparencyFactor', 'Opacity')
 # the common material property names (the same in every format's summary); others: 'DiffuseFactor' ->
 # 'diffuse factor'...
-NAMES = {'DiffuseColor': 'color', 'AmbientColor': 'ambient', 'EmissiveColor': 'emissive',
+NAMES: dict[str, str] = {'DiffuseColor': 'color', 'AmbientColor': 'ambient', 'EmissiveColor': 'emissive',
          'SpecularColor': 'specular', 'ShininessExponent': 'shininess', 'Shininess': 'shininess (old)',
          'TransparentColor': 'transparent', 'Opacity': 'opacity', 'NormalMap': 'normal', 'Bump': 'bump'}
 
 
-def _label(key):
+def _label(key: str) -> str:
     return NAMES.get(key) or re.sub(r'(?<!^)(?=[A-Z])', ' ', key).lower()
-LAYER_ATTRS = {'LayerElementNormal': 'normals', 'LayerElementColor': 'colors', 'LayerElementTangent': 'tangents',
-               'LayerElementBinormal': 'binormals', 'LayerElementSmoothing': 'smoothing'}
+LAYER_ATTRS: dict[str, str] = {
+    'LayerElementNormal': 'normals', 'LayerElementColor': 'colors', 'LayerElementTangent': 'tangents',
+    'LayerElementBinormal': 'binormals', 'LayerElementSmoothing': 'smoothing'}
 
 
 class Node:
     __slots__ = ('name', 'props', 'children')
 
-    def __init__(self, name, props=None, children=None):
+    def __init__(self, name: str, props: list[Prop] | None = None,
+                 children: list[Node] | None = None) -> None:
         self.name, self.props, self.children = name, props or [], children or []
 
-    def find(self, name):
+    def find(self, name: str) -> Node | None:
         return next((c for c in self.children if c.name == name), None)
 
-    def findall(self, name):
+    def findall(self, name: str) -> list[Node]:
         return [c for c in self.children if c.name == name]
 
-    def value(self, name, default=None):
+    def value(self, name: str, default: Any = None) -> Any:
+        """The first value of the child named name, or default."""
         c = self.find(name)
         return c.props[0] if c is not None and c.props else default
 
@@ -49,11 +62,13 @@ class Node:
 # ----------------------------------------------------------------------------- binary
 
 # ('c': byte arrays written by some exporters, like 'b')
-ARRAY_TYPES = {'f': ('f', 4), 'd': ('d', 8), 'l': ('q', 8), 'i': ('i', 4), 'b': ('b', 1), 'c': ('B', 1)}
+# type code -> (array code, bytes per item)
+ARRAY_TYPES: dict[str, tuple[str, int]] = {'f': ('f', 4), 'd': ('d', 8), 'l': ('q', 8), 'i': ('i', 4),
+                                           'b': ('b', 1), 'c': ('B', 1)}
 
 
-def _read_props(data, pos, count):
-    props = []
+def _read_props(data: memoryview, pos: int, count: int) -> tuple[list[Prop], int]:
+    props: list[Prop] = []
     for _ in range(count):
         t = chr(data[pos])
         pos += 1
@@ -89,7 +104,7 @@ def _read_props(data, pos, count):
     return props, pos
 
 
-def _read_node(data, pos, wide):
+def _read_node(data: memoryview, pos: int, wide: bool) -> tuple[Node | None, int]:
     if wide:
         end, nprops, _plen = struct.unpack_from('<QQQ', data, pos); pos += 24
     else:
@@ -112,12 +127,13 @@ def _read_node(data, pos, wide):
     return node, end
 
 
-def parse_binary(data):
+def parse_binary(data: memoryview) -> tuple[Node, int]:
     version = struct.unpack_from('<I', data, 23)[0]
     if not 2000 <= version < 100000:
         raise ValueError(f'damaged FBX file: invalid version number {version} in its header')
     wide = version >= 7500
-    pos, nodes = 27, []
+    pos = 27
+    nodes: list[Node] = []
     while pos < len(data) - (25 if wide else 13):
         node, pos = _read_node(data, pos, wide)
         if node is None:
@@ -139,10 +155,10 @@ _TOKEN = re.compile(r'''
 ''', re.X)
 
 
-def parse_ascii(text):
+def parse_ascii(text: str) -> Node:
     root = Node('')
     stack = [root]
-    current = None          # the node whose values are being read
+    current: Node | None = None   # the node whose values are being read
     for m in _TOKEN.finditer(text):
         kind = m.lastgroup
         if kind is None:
@@ -171,7 +187,7 @@ def parse_ascii(text):
                 current.props.append(tok)
             # '*N' array counts are skipped: the values follow in an 'a:' child
     # 'Vertices: *N { a: 1,2,3 }' -> Vertices with the values as one array
-    def fold(node):
+    def fold(node: Node) -> None:
         for c in node.children:
             a = c.find('a')
             if a is not None and len(c.children) == 1 and not c.props:
@@ -185,7 +201,7 @@ def parse_ascii(text):
 
 # ----------------------------------------------------------------------------- interpretation
 
-def _clean_name(name):
+def _clean_name(name: object) -> str:
     """'Cube\\x00\\x01Model' (binary) or 'Model::Cube' (ASCII) -> 'Cube'"""
     if not isinstance(name, str):
         return str(name)
@@ -196,9 +212,9 @@ def _clean_name(name):
     return name
 
 
-def _props70(node):
+def _props70(node: Node | None) -> Props70:
     """Properties70 / Properties60 -> {name: values}"""
-    out = {}
+    out: Props70 = {}
     if node is None:
         return out
     for block in (node.find('Properties70'), node.find('Properties60')):
@@ -210,7 +226,8 @@ def _props70(node):
     return out
 
 
-def _array(node, name):
+def _array(node: Node, name: str) -> Any:
+    """A node's array of values (binary: an array, ASCII: a list), or []"""
     c = node.find(name)
     if c is None or not c.props:
         return []
@@ -218,9 +235,10 @@ def _array(node, name):
     return v if isinstance(v, (list, array.array)) else c.props
 
 
-def read_fbx(path):
+def read_fbx(path: str) -> Model:
     with open(path, 'rb') as f:
         data = f.read()
+    root: Node
     if data[:20] == b'Kaydara FBX Binary  ':
         root, version = parse_binary(memoryview(data))
         kind = 'binary'
@@ -237,8 +255,9 @@ def read_fbx(path):
         model.info['generator'] = creator
     gs = _props70(root.find('GlobalSettings'))
     if 'UnitScaleFactor' in gs and gs['UnitScaleFactor']:
-        f = float(gs['UnitScaleFactor'][0])
-        model.info['unit'] = {1.0: '1 cm', 100.0: '1 m', 2.54: '1 inch', 30.48: '1 foot'}.get(f, f'{nums([f])} cm')
+        scale = float(gs['UnitScaleFactor'][0])   # (cm)
+        model.info['unit'] = ({1.0: '1 cm', 100.0: '1 m', 2.54: '1 inch', 30.48: '1 foot'}
+                              .get(scale, f'{nums([scale])} cm'))
     if 'UpAxis' in gs and gs['UpAxis']:
         sign = int(gs.get('UpAxisSign', [1])[0])
         model.info['up axis'] = ('-' if sign < 0 else '') + AXES.get(int(gs['UpAxis'][0]), '?')
@@ -246,10 +265,10 @@ def read_fbx(path):
         model.info['frame rate'] = nums([float(gs['CustomFrameRate'][0])])
 
     folder = os.path.dirname(os.path.abspath(path))
-    textures_used = []
+    textures_used: list[str] = []
 
     # objects, by id (7.x: a number; 6.x: the 'Class::Name' string)
-    objects = {}
+    objects: dict[Any, ObjectInfo] = {}
     objs = root.find('Objects')
     for o in (objs.children if objs is not None else []):
         if not o.props:
@@ -260,7 +279,8 @@ def read_fbx(path):
             oid, name, sub = o.props[0], o.props[0], (o.props[1] if len(o.props) > 1 else '')
         objects[oid] = (o, _clean_name(name), str(sub))
     # connections: children -> parents
-    parents, children = {}, {}
+    parents: dict[Any, list[Link]] = {}    # object id -> what it is connected to (its parents)
+    children: dict[Any, list[Link]] = {}   # object id -> what is connected to it (its children)
     conns = root.find('Connections')
     for c in (conns.children if conns is not None else []):
         if c.name not in ('C', 'Connect') or len(c.props) < 3:
@@ -270,8 +290,10 @@ def read_fbx(path):
         parents.setdefault(src, []).append((dst, prop))
         children.setdefault(dst, []).append((src, prop))
 
-    def of_type(oid, node_name, sub=None, links=children):
-        out = []
+    def of_type(oid: Any, node_name: str, sub: str | None = None,
+                links: dict[Any, list[Link]] = children) -> list[Link]:
+        """The objects of a type (and sub-type) connected to object oid: [(id, connected property)]"""
+        out: list[Link] = []
         for other, prop in links.get(oid, []):
             if other in objects and objects[other][0].name == node_name and (sub is None or objects[other][2] == sub):
                 out.append((other, prop))
@@ -281,7 +303,7 @@ def read_fbx(path):
     for oid, (o, name, _sub) in objects.items():
         if o.name != 'Material':
             continue
-        desc = {}
+        desc: Material = {}
         shading = o.value('ShadingModel')
         if shading:
             desc['shading'] = str(shading).lower()
@@ -290,8 +312,8 @@ def read_fbx(path):
         for color, factor in (('DiffuseColor', 'DiffuseFactor'), ('EmissiveColor', 'EmissiveFactor'),
                               ('SpecularColor', 'SpecularFactor'), ('AmbientColor', 'AmbientFactor')):
             if props.get(color) and props.get(factor):
-                f = float(props.pop(factor)[0])
-                props[color] = [float(v) * f for v in props[color] if not isinstance(v, str)]
+                value = float(props.pop(factor)[0])
+                props[color] = [float(v) * value for v in props[color] if not isinstance(v, str)]
         for key in MATERIAL_PROPS:
             if key in props and props[key]:
                 desc[_label(key)] = nums([float(v) for v in props[key] if not isinstance(v, str)])
@@ -303,7 +325,7 @@ def read_fbx(path):
                     path = objects[vid][0].value('RelativeFilename') or objects[vid][0].value('FileName') or ''
             label = basename(path) if path else f'({_clean_name(tex.props[1] if len(tex.props) > 1 else tid)})'
             tprops = _props70(tex)
-            wraps = []
+            wraps: list[str] = []
             for axis in ('WrapModeU', 'WrapModeV'):
                 if int(tprops.get(axis, [0])[0] or 0) == 1:
                     wraps.append(f'{axis[-1].lower()} clamp')
@@ -315,9 +337,9 @@ def read_fbx(path):
     for oid, (o, name, _sub) in objects.items():
         if o.name == 'Video':
             content = o.find('Content')
-            props = content.props if content is not None else []
-            raw = next((p for p in props if isinstance(p, (bytes, bytearray))), b'')
-            texts = [p.replace(' ', '') for p in props if isinstance(p, str) and p.strip()]
+            values = content.props if content is not None else []
+            raw = next((p for p in values if isinstance(p, (bytes, bytearray))), b'')
+            texts = [p.replace(' ', '') for p in values if isinstance(p, str) and p.strip()]
             if texts:   # ASCII files: base64 text, possibly split in several strings (each padded)
                 try:
                     raw = b''.join(base64.b64decode(t) for t in texts)
@@ -340,7 +362,8 @@ def read_fbx(path):
     model.textures -= embedded
 
     # scene: models (meshes, bones, nulls, cameras, lights)
-    bones, cameras, lights = [], 0, 0
+    bones: list[str] = []
+    cameras = lights = 0
     for oid, (o, name, sub) in objects.items():
         if o.name != 'Model':
             continue
@@ -382,7 +405,8 @@ def read_fbx(path):
         start = props.get('LocalStart') or props.get('ReferenceStart') or [0]
         stop = props.get('LocalStop') or props.get('ReferenceStop')
         length = (int(stop[0]) - int(start[0])) / KTIME_PER_SECOND if stop else None
-        channels, keys = 0, []
+        channels = 0
+        keys: list[Channel] = []
         for layer, _ in of_type(sid, 'AnimationLayer'):
             for cn, _p in of_type(layer, 'AnimationCurveNode'):
                 channels += 1
@@ -402,7 +426,7 @@ def read_fbx(path):
     return model
 
 
-def _geometry(geom, mesh):
+def _geometry(geom: Node, mesh: Mesh) -> None:
     verts = _array(geom, 'Vertices')
     mesh.positions = [tuple(float(v) for v in verts[i:i + 3]) for i in range(0, len(verts) - 2, 3)]
     mesh.vertices = len(mesh.positions)
