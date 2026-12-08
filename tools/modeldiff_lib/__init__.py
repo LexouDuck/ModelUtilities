@@ -203,13 +203,23 @@ def basename(path: object) -> str:
 
 
 def _diag(model: Model) -> float:
-    b = model.bounds()
-    return math.dist(b[0], b[1]) if b else 0.0
+    """The model's size: the diagonal of the box around its (finite) vertex positions"""
+    pos = [p for p in model.positions() if all(math.isfinite(v) for v in p)]
+    if not pos:
+        return 0.0
+    xs, ys, zs = zip(*pos)
+    return math.dist((min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs)))
 
 
-def _unique_positions(positions: Iterable[Point], quantum: float) -> set[tuple[int, ...]]:
+def _grid(p: Point, q: float) -> tuple[float, ...]:
+    """A position snapped to a grid of step q (positions closer than q compare equal). Coordinates that
+    are infinite or NaN (in damaged files) can't be rounded: they are kept as they are."""
+    return tuple(round(v / q) if math.isfinite(v / q) else v for v in p[:3])
+
+
+def _unique_positions(positions: Iterable[Point], quantum: float) -> set[tuple[float, ...]]:
     q = quantum or 1e-9
-    return {(round(x / q), round(y / q), round(z / q)) for x, y, z in positions}
+    return {_grid(p, q) for p in positions}
 
 
 def _list(items: Iterable[str], limit: int) -> str:
@@ -238,8 +248,8 @@ def _same_shape_reordered(pa: Sequence[Point], pb: Sequence[Point], quantum: flo
     """Same positions (as a multiset), in a different order?"""
     q = quantum or 1e-9
 
-    def key(pts: Iterable[Point]) -> list[tuple[int, int, int]]:
-        return sorted((round(x / q), round(y / q), round(z / q)) for x, y, z in pts)
+    def key(pts: Iterable[Point]) -> list[tuple[float, ...]]:
+        return sorted(_grid(p, q) for p in pts)
 
     return key(pa) == key(pb)
 
@@ -262,7 +272,7 @@ def _file_stem(model: Model) -> str:
 
 def _position_key(positions: Iterable[Point], quantum: float) -> int:
     q = quantum or 1e-9
-    return hash(tuple(sorted((round(x / q), round(y / q), round(z / q)) for x, y, z in positions)))
+    return hash(tuple(sorted(_grid(p, q) for p in positions)))
 
 
 def _channel_key(times: Sequence[float], values: Sequence[float]) -> int:
@@ -764,7 +774,10 @@ was added in the latter, '-' what it lacks, '~' what changed (shown as base -> o
             else:
                 lines += [f'  ! {shown}: {w}' for w in m.warnings]
         if not isinstance(a, Exception) and not isinstance(b, Exception):
-            lines += compare(a, b, args.limit) or ['  no difference found']
+            try:
+                lines += compare(a, b, args.limit) or ['  no difference found']
+            except Exception as e:  # report and go on with the other files
+                lines.append(f'  ! cannot compare them: {type(e).__name__}: {e}')
         lines.append('')
     if only_old:
         lines.append(f'only in {args.dirs[0]}: ' + ', '.join(only_old))
