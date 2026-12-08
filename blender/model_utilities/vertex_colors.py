@@ -2,31 +2,34 @@
 """Show / Hide Vertex Colors (Maya scripts 09 ShowVertexColors, 10 HideVertexColors): multiply each
 mesh's vertex colors (color attribute) into its materials, or bypass that multiply."""
 
+from collections.abc import Iterable
+
 import bpy
 
-from .common import (color_input, editable, link_or_set, new_node, scope_materials, scope_objects, socket,
-                     socket_value, source, trace_shader)
+from .common import (OperatorResult, color_input, editable, link_or_set, new_node, scope_materials,
+                     scope_objects, socket, socket_value, source, trace_shader)
 from .shading import shading_suspended
 
 
 VCOL_PREFIX = "MU_VCol"     # vertex colour nodes inserted by Show Vertex Colors
 
 
-def color_attribute_names():
-    names = set()
+def color_attribute_names() -> set[str]:
+    names: set[str] = set()
     for me in bpy.data.meshes:
         names.update(ca.name for ca in me.color_attributes)
     return names
 
 
-def is_vcol_node(node, names):
+def is_vcol_node(node: bpy.types.Node, names: Iterable[str]) -> bool:
     if node.bl_idname == 'ShaderNodeVertexColor':
         return True
     return (node.bl_idname == 'ShaderNodeAttribute' and node.attribute_type == 'GEOMETRY'
             and node.attribute_name in names)
 
 
-def mix_sockets(node):
+def mix_sockets(node: bpy.types.Node) -> tuple[bpy.types.NodeSocket | None, bpy.types.NodeSocket | None,
+                                                 bpy.types.NodeSocket | None] | None:
     """(A, B, Result) colour sockets of a Multiply mix node, or None."""
     if node.bl_idname == 'ShaderNodeMix' and node.data_type == 'RGBA' and node.blend_type == 'MULTIPLY':
         return (socket(node.inputs, "A_Color"), socket(node.inputs, "B_Color"),
@@ -36,7 +39,8 @@ def mix_sockets(node):
     return None
 
 
-def vcol_mixes(tree, names):
+def vcol_mixes(tree: bpy.types.NodeTree, names: Iterable[str]) -> list[tuple[bpy.types.Node, bpy.types.NodeSocket,
+                                                                         bpy.types.NodeSocket]]:
     """Multiply nodes that multiply a vertex colour into something: [(node, other input, result)]."""
     found = []
     for node in tree.nodes:
@@ -52,7 +56,7 @@ def vcol_mixes(tree, names):
     return found
 
 
-def hide_vcol(tree, names):
+def hide_vcol(tree: bpy.types.NodeTree, names: Iterable[str]) -> int:
     """Bypass the vertex colour multiplies, remembering where they were plugged."""
     count = 0
     for node, other, result in vcol_mixes(tree, names):
@@ -69,7 +73,7 @@ def hide_vcol(tree, names):
     return count
 
 
-def unhide_vcol(tree):
+def unhide_vcol(tree: bpy.types.NodeTree) -> int:
     count = 0
     for node in tree.nodes:
         if "mu_hidden" not in node:
@@ -87,7 +91,7 @@ def unhide_vcol(tree):
     return count
 
 
-def insert_vcol(tree, shader):
+def insert_vcol(tree: bpy.types.NodeTree, shader: bpy.types.Node) -> bool:
     col_in = color_input(shader)
     if col_in is None:
         return False
@@ -108,8 +112,8 @@ def insert_vcol(tree, shader):
 
 # --------------------------------------------------------------------------- operators (09, 10)
 
-def materials_with_color_attributes(context):
-    mats = []
+def materials_with_color_attributes(context: bpy.types.Context) -> list[bpy.types.Material]:
+    mats: list[bpy.types.Material] = []
     for ob in scope_objects(context):
         if not ob.data.color_attributes:
             continue
@@ -128,7 +132,7 @@ class MU_OT_show_vertex_colors(bpy.types.Operator):
                       "Re-enables vertex colors hidden with Hide Vertex Colors")
     bl_options = {'REGISTER', 'UNDO'}
 
-    def execute(self, context):
+    def execute(self, context: bpy.types.Context) -> OperatorResult:
         mats = materials_with_color_attributes(context)
         if not mats:
             self.report({'WARNING'}, "No meshes with vertex colors (color attributes) found")
@@ -155,7 +159,7 @@ class MU_OT_hide_vertex_colors(bpy.types.Operator):
                       "importer wires in). Show Vertex Colors puts them back")
     bl_options = {'REGISTER', 'UNDO'}
 
-    def execute(self, context):
+    def execute(self, context: bpy.types.Context) -> OperatorResult:
         mats = scope_materials(context)
         names = color_attribute_names()
         changed = 0

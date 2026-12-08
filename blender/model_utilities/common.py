@@ -3,9 +3,15 @@
 (the "Affect" setting), shader node tree helpers, and the base classes of the operators that go
 through every material or every Image Texture node."""
 
+from collections.abc import Container, Iterable, Iterator
 from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any, Literal, Union
 
 import bpy
+
+
+# a socket value to copy: a linked output socket, or a plain value (float, colour, vector...)
+SocketValue = Union[bpy.types.NodeSocket, float, int, bool, tuple[float, ...], None]
 
 
 NODE_COLOR = (0.30, 0.42, 0.55)   # colour of the nodes the operators add
@@ -15,7 +21,7 @@ COLOR_INPUTS = ("Base Color", "Color")
 
 # --------------------------------------------------------------------------- scope helpers
 
-def scope_objects(context, types=('MESH',)):
+def scope_objects(context: bpy.types.Context, types: Container[str] = ('MESH',)) -> list[bpy.types.Object]:
     if context.scene.model_utilities_scope == 'SELECTED':
         objs = context.selected_objects
     else:
@@ -23,11 +29,11 @@ def scope_objects(context, types=('MESH',)):
     return [ob for ob in objs if ob.type in types]
 
 
-def editable(id_data):
+def editable(id_data: bpy.types.ID | None) -> bool:
     return id_data is not None and id_data.library is None
 
 
-def scope_materials(context):
+def scope_materials(context: bpy.types.Context) -> list[bpy.types.Material]:
     """Node-based materials used by the objects in scope, each listed once."""
     mats = []
     for ob in scope_objects(context, types=('MESH', 'CURVE', 'SURFACE', 'META', 'FONT')):
@@ -39,9 +45,10 @@ def scope_materials(context):
     return mats
 
 
-def scope_meshes(context):
+def scope_meshes(context: bpy.types.Context) -> list[tuple[bpy.types.Object, bpy.types.Mesh]]:
     """(object, mesh) pairs in scope, each mesh listed once."""
-    seen, pairs = set(), []
+    seen: set[str] = set()
+    pairs: list[tuple[bpy.types.Object, bpy.types.Mesh]] = []
     for ob in scope_objects(context):
         me = ob.data
         if editable(me) and me.name_full not in seen:
@@ -51,7 +58,7 @@ def scope_meshes(context):
 
 
 @contextmanager
-def object_mode(context):
+def object_mode(context: bpy.types.Context) -> Iterator[None]:
     """Leave Edit Mode (so mesh data is up to date) for the duration, then go back."""
     mode = context.object.mode if context.object else 'OBJECT'
     if mode != 'OBJECT':
@@ -68,7 +75,7 @@ def object_mode(context):
 
 # --------------------------------------------------------------------------- node helpers
 
-def iter_nodes(tree, _seen=None):
+def iter_nodes(tree: bpy.types.NodeTree | None, _seen: set[str] | None = None) -> Iterator[bpy.types.Node]:
     """All nodes of a node tree, including the ones inside node groups."""
     _seen = set() if _seen is None else _seen
     if tree is None or tree.name_full in _seen:
@@ -80,8 +87,8 @@ def iter_nodes(tree, _seen=None):
             yield from iter_nodes(node.node_tree, _seen)
 
 
-def image_nodes(mats):
-    seen = set()
+def image_nodes(mats: Iterable[bpy.types.Material]) -> Iterator[bpy.types.ShaderNodeTexImage]:
+    seen: set[int] = set()
     for mat in mats:
         for node in iter_nodes(mat.node_tree):
             if node.bl_idname == 'ShaderNodeTexImage' and node.as_pointer() not in seen:
@@ -89,14 +96,14 @@ def image_nodes(mats):
                 yield node
 
 
-def socket(sockets, identifier):
+def socket(sockets: Iterable[bpy.types.NodeSocket], identifier: str) -> bpy.types.NodeSocket | None:
     for s in sockets:
         if s.identifier == identifier:
             return s
     return None
 
 
-def source(sock):
+def source(sock: bpy.types.NodeSocket | None) -> bpy.types.NodeSocket | None:
     """The output socket linked into `sock`, or None."""
     if sock is None or not sock.is_linked:
         return None
@@ -104,7 +111,7 @@ def source(sock):
     return links[0].from_socket if links else None
 
 
-def output_node(tree):
+def output_node(tree: bpy.types.NodeTree) -> bpy.types.Node | None:
     outputs = [n for n in tree.nodes if n.bl_idname == 'ShaderNodeOutputMaterial']
     for n in outputs:
         if n.is_active_output:
@@ -112,7 +119,8 @@ def output_node(tree):
     return outputs[0] if outputs else None
 
 
-def trace_shader(tree):
+def trace_shader(tree: bpy.types.NodeTree) -> tuple[bpy.types.Node | None, bpy.types.Node | None,
+                                                bpy.types.NodeSocket | None]:
     """Find the material's main shader, walking down from the output through Mix/Add shaders.
 
     Returns (output node, shader node, alpha socket). The alpha socket is the Fac input of a
@@ -125,7 +133,7 @@ def trace_shader(tree):
     src = source(out.inputs.get("Surface"))
     node = src.node if src else None
     alpha = None
-    visited = set()
+    visited: set[int] = set()
     while node is not None and node.bl_idname in ('ShaderNodeMixShader', 'ShaderNodeAddShader') \
             and node.as_pointer() not in visited:
         visited.add(node.as_pointer())
@@ -141,7 +149,7 @@ def trace_shader(tree):
     return out, node, alpha
 
 
-def color_input(shader):
+def color_input(shader: bpy.types.Node | None) -> bpy.types.NodeSocket | None:
     if shader is None:
         return None
     for name in COLOR_INPUTS:
@@ -151,9 +159,11 @@ def color_input(shader):
     return None
 
 
-def find_upstream(sock, idname, depth=12):
-    """First node of type `idname` found walking upstream from an input socket."""
-    stack, seen = [(sock, 0)], set()
+def find_upstream(sock: bpy.types.NodeSocket, idname: str, depth: int = 12) -> Any:
+    """First node of type `idname` found walking upstream from an input socket, or None.
+    (Any: its type depends on idname.)"""
+    stack: list[tuple[bpy.types.NodeSocket, int]] = [(sock, 0)]
+    seen: set[int] = set()
     while stack:
         s, d = stack.pop(0)
         src = source(s)
@@ -169,7 +179,9 @@ def find_upstream(sock, idname, depth=12):
     return None
 
 
-def new_node(tree, idname, name, label, location):
+def new_node(tree: bpy.types.NodeTree, idname: str, name: str, label: str,
+             location: tuple[float, float]) -> Any:
+    """A new node of type idname (returned as Any: its type depends on idname)."""
     node = tree.nodes.new(idname)
     node.name = name
     node.label = label
@@ -179,7 +191,7 @@ def new_node(tree, idname, name, label, location):
     return node
 
 
-def link_or_set(tree, value, to_sock):
+def link_or_set(tree: bpy.types.NodeTree, value: SocketValue, to_sock: bpy.types.NodeSocket) -> None:
     """`value` is either an output socket (linked) or a plain value (copied)."""
     if value is None:
         return
@@ -192,7 +204,7 @@ def link_or_set(tree, value, to_sock):
             pass
 
 
-def socket_value(sock):
+def socket_value(sock: bpy.types.NodeSocket) -> SocketValue:
     """Linked source socket if any, else a copy of the socket's own value."""
     src = source(sock)
     if src is not None:
@@ -204,7 +216,7 @@ def socket_value(sock):
         return v
 
 
-def set_dithered(mat):
+def set_dithered(mat: bpy.types.Material) -> None:
     """Order-independent transparency (Maya's 'depth peeling' equivalent)."""
     if hasattr(mat, "surface_render_method"):
         mat.surface_render_method = 'DITHERED'
@@ -214,10 +226,19 @@ def set_dithered(mat):
 
 # --------------------------------------------------------------------------- operator bases
 
-class MaterialOperator:
+# what an operator's execute() returns
+OperatorResult = set[Literal['RUNNING_MODAL', 'CANCELLED', 'FINISHED', 'PASS_THROUGH', 'INTERFACE']]
+
+# The operator base classes are mixins, used with bpy.types.Operator; type checkers see them as operators.
+if TYPE_CHECKING:
+    OperatorMixin = bpy.types.Operator
+else:
+    OperatorMixin = object
+
+class MaterialOperator(OperatorMixin):
     bl_options = {'REGISTER', 'UNDO'}
 
-    def execute(self, context):
+    def execute(self, context: bpy.types.Context) -> OperatorResult:
         mats = scope_materials(context)
         if not mats:
             self.report({'WARNING'}, "No node materials found" +
@@ -227,14 +248,15 @@ class MaterialOperator:
         self.report({'INFO'}, f"{self.bl_label}: {changed} of {len(mats)} materials changed")
         return {'FINISHED'}
 
-    def process(self, context, mat):
+    def process(self, context: bpy.types.Context, mat: bpy.types.Material) -> bool:
+        """Change one material; returns whether it changed."""
         raise NotImplementedError
 
 
-class ImageNodeOperator:
+class ImageNodeOperator(OperatorMixin):
     bl_options = {'REGISTER', 'UNDO'}
 
-    def execute(self, context):
+    def execute(self, context: bpy.types.Context) -> OperatorResult:
         nodes = list(image_nodes(scope_materials(context)))
         if not nodes:
             self.report({'WARNING'}, "No Image Texture nodes found")
@@ -243,5 +265,6 @@ class ImageNodeOperator:
         self.report({'INFO'}, f"{self.bl_label}: {changed} of {len(nodes)} texture nodes changed")
         return {'FINISHED'}
 
-    def process(self, node):
+    def process(self, node: bpy.types.ShaderNodeTexImage) -> bool:
+        """Change one Image Texture node; returns whether it changed."""
         raise NotImplementedError

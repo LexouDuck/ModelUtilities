@@ -15,39 +15,43 @@ The scene's frame range is set, or the preview range if it is turned on (since t
 playback uses).
 """
 
+from collections.abc import Iterable
+
 import bpy
 from bpy.app.handlers import persistent
 from bpy.props import BoolProperty
 
+from .common import OperatorResult
+
 
 # --------------------------------------------------------------------------- helpers
 
-def addon_prefs():
+def addon_prefs() -> "MU_AddonPreferences | None":
     addon = bpy.context.preferences.addons.get(__package__)
     return addon.preferences if addon is not None else None
 
 
-def auto_enabled():
+def auto_enabled() -> bool:
     prefs = addon_prefs()
     return True if prefs is None else prefs.auto_frame_range
 
 
-def animated_ids(ob):
+def animated_ids(ob: bpy.types.Object) -> list[bpy.types.ID]:
     """The object, and its shape keys (whose action is the one shown by the Shape Key Editor).
     (Since Blender 5.0, shape key animation is stored in the object's action, as another slot.)"""
-    ids = [ob]
+    ids: list[bpy.types.ID] = [ob]
     shape_keys = getattr(ob.data, "shape_keys", None) if ob.data is not None else None
     if shape_keys is not None:
         ids.append(shape_keys)
     return ids
 
 
-def id_action(id_data):
+def id_action(id_data: bpy.types.ID) -> bpy.types.Action | None:
     anim = id_data.animation_data
     return anim.action if anim is not None else None
 
 
-def object_action(ob, shape_keys_first=False):
+def object_action(ob: bpy.types.Object, shape_keys_first: bool = False) -> bpy.types.Action | None:
     """The action of an object or of its shape keys."""
     ids = animated_ids(ob)
     if shape_keys_first:
@@ -59,7 +63,7 @@ def object_action(ob, shape_keys_first=False):
     return None
 
 
-def armature_of(ob):
+def armature_of(ob: bpy.types.Object) -> bpy.types.Object | None:
     """The armature that deforms or carries the object (Armature modifier, or a parent), or None."""
     for mod in getattr(ob, "modifiers", ()):
         if mod.type == 'ARMATURE' and mod.object is not None:
@@ -72,7 +76,7 @@ def armature_of(ob):
     return None
 
 
-def current_actions(context):
+def current_actions(context: bpy.types.Context) -> list[bpy.types.Action]:
     """The action shown in the Action / Shape Key Editor: that of the active object or its shape keys.
     If it has none: that of its armature (the animation of a skinned mesh is on its armature). If there
     is none either: the current actions of all the scene's objects (e.g. a rig made of separate objects)."""
@@ -84,7 +88,7 @@ def current_actions(context):
             action = object_action(candidate, shape_keys_first) if candidate is not None else None
             if action is not None:
                 return [action]
-    actions = []
+    actions: list[bpy.types.Action] = []
     for other in context.view_layer.objects:
         for id_data in animated_ids(other):
             action = id_action(id_data)
@@ -93,19 +97,19 @@ def current_actions(context):
     return actions
 
 
-def action_range(action):
+def action_range(action: bpy.types.Action) -> tuple[int, int]:
     start, end = action.frame_range
     start, end = int(round(start)), int(round(end))
     return start, max(start, end)
 
 
-def actions_range(actions):
+def actions_range(actions: Iterable[bpy.types.Action]) -> tuple[int, int]:
     """The frames covered by all the actions: (first start, last end)."""
     ranges = [action_range(action) for action in actions]
     return min(r[0] for r in ranges), max(r[1] for r in ranges)
 
 
-def set_frame_range(scene, start, end):
+def set_frame_range(scene: bpy.types.Scene, start: int, end: int) -> str:
     """Set the scene range, or the preview range when it's on. Returns which one was set."""
     if scene.use_preview_range:
         attrs, which = ("frame_preview_start", "frame_preview_end"), "preview range"
@@ -125,10 +129,11 @@ def set_frame_range(scene, start, end):
 
 # --------------------------------------------------------------------------- automatic update
 
-_last_actions = {}   # session_uid of an object / its data / shape keys -> session_uid of its action (or None)
+# session_uid of an object / its data / shape keys -> session_uid of its action (or None)
+_last_actions: dict[int, int | None] = {}
 
 
-def owners(id_data):
+def owners(id_data: bpy.types.ID) -> list[bpy.types.ID]:
     """The IDs whose action is followed, for an ID reported as updated: an object, its data (camera,
     light...) and its shape keys; or shape keys on their own."""
     if isinstance(id_data, bpy.types.Object):
@@ -142,7 +147,7 @@ def owners(id_data):
     return []
 
 
-def remember_all():
+def remember_all() -> None:
     """Record the current actions of everything, so that only later changes count."""
     _last_actions.clear()
     objects = getattr(bpy.data, "objects", None)   # not available while Blender starts (then load_post does it)
@@ -153,12 +158,13 @@ def remember_all():
 
 
 @persistent
-def on_depsgraph_update(scene, depsgraph):
+def on_depsgraph_update(scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph) -> None:
     """Set the frame range when actions changed: only the updated IDs are looked at (an action change
     updates its owner), so that this stays cheap with many objects."""
     if not auto_enabled():
         return
-    changed, done = [], set()
+    changed: list[bpy.types.Action] = []
+    done: set[int] = set()
     for update in depsgraph.updates:
         for id_data in owners(update.id.original):
             key = id_data.session_uid
@@ -181,7 +187,7 @@ def on_depsgraph_update(scene, depsgraph):
 
 
 @persistent
-def on_load_post(*_args):
+def on_load_post(*_args: object) -> None:
     remember_all()
 
 
@@ -195,13 +201,13 @@ class MU_OT_frame_range_from_action(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
-    def poll(cls, context):
+    def poll(cls, context: bpy.types.Context) -> bool:
         if not current_actions(context):
             cls.poll_message_set("No object has an action")
             return False
         return True
 
-    def execute(self, context):
+    def execute(self, context: bpy.types.Context) -> OperatorResult:
         actions = current_actions(context)
         start, end = actions_range(actions)
         which = set_frame_range(context.scene, start, end)
@@ -220,19 +226,19 @@ class MU_AddonPreferences(bpy.types.AddonPreferences):
                     "range, when it's on) to the length of that action",
         default=True)
 
-    def draw(self, context):
+    def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
         layout.prop(self, "auto_frame_range")
         layout.label(text="Frame Range from Action, manually: Ctrl+Shift+P, or the View menu of the animation editors")
 
 
-def draw_toggle(layout):
+def draw_toggle(layout: bpy.types.UILayout) -> None:
     prefs = addon_prefs()
     if prefs is not None:
         layout.prop(prefs, "auto_frame_range", text="Auto Frame Range from Action")
 
 
-def draw_view_menu(self, context):
+def draw_view_menu(self: bpy.types.Menu, context: bpy.types.Context) -> None:
     layout = self.layout
     layout.separator()
     layout.operator(MU_OT_frame_range_from_action.bl_idname, icon='ACTION')
@@ -240,13 +246,13 @@ def draw_view_menu(self, context):
         draw_toggle(layout)
 
 
-def draw_playback_popover(self, context):
+def draw_playback_popover(self: bpy.types.Panel, context: bpy.types.Context) -> None:
     layout = self.layout
     layout.separator()
     draw_toggle(layout)
 
 
-def draw_sidebar(layout, context):
+def draw_sidebar(layout: bpy.types.UILayout, context: bpy.types.Context) -> None:
     col = layout.column(align=True)
     col.label(text="Animation")
     col.operator(MU_OT_frame_range_from_action.bl_idname, text="Frame Range from Action", icon='ACTION')
@@ -255,10 +261,10 @@ def draw_sidebar(layout, context):
 
 VIEW_MENUS = ("TIME_MT_view", "DOPESHEET_MT_view", "GRAPH_MT_view", "NLA_MT_view")
 classes = (MU_OT_frame_range_from_action, MU_AddonPreferences)
-addon_keymaps = []
+addon_keymaps: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
 
 
-def register():
+def register() -> None:
     for cls in classes:
         bpy.utils.register_class(cls)
     for name in VIEW_MENUS:
@@ -278,7 +284,7 @@ def register():
         addon_keymaps.append((keymap, item))
 
 
-def unregister():
+def unregister() -> None:
     for keymap, item in addon_keymaps:
         keymap.keymap_items.remove(item)
     addon_keymaps.clear()

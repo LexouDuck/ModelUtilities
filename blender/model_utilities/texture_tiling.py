@@ -13,7 +13,7 @@ class MU_OT_tile_uvs(ImageNodeOperator, bpy.types.Operator):
     bl_label = "Tile All Texture UVs"
     bl_description = "Make every texture repeat outside the 0-1 UV square (Extension: Repeat; mirrored ones stay mirrored)"
 
-    def process(self, node):
+    def process(self, node: bpy.types.ShaderNodeTexImage) -> bool:
         if node.extension in {'REPEAT', 'MIRROR'}:
             return False
         node.extension = 'REPEAT'
@@ -31,7 +31,7 @@ class MU_OT_untile_uvs(ImageNodeOperator, bpy.types.Operator):
                ('EXTEND', "Extend", "Stretch the edge pixels outward")],
         default='CLIP')
 
-    def process(self, node):
+    def process(self, node: bpy.types.ShaderNodeTexImage) -> bool:
         changed = node.extension != self.extension
         node.extension = self.extension
         return changed

@@ -2,13 +2,17 @@
 """Face Camera Always (Maya script 17 FaceCameraAlways): separate the selected faces into billboard
 objects that always face the scene camera."""
 
+from typing import Literal
+
 import bmesh
 import bpy
 from bpy.props import EnumProperty
 from mathutils import Matrix, Vector
 
+from .common import OperatorResult
 
-def newell_normal(points):
+
+def newell_normal(points: list[Vector]) -> Vector:
     """Area-weighted normal of a polygon (length = 2 x area)."""
     n = Vector()
     for i, a in enumerate(points):
@@ -19,7 +23,7 @@ def newell_normal(points):
     return n
 
 
-def make_billboard(ob, camera):
+def make_billboard(ob: bpy.types.Object, camera: bpy.types.Object) -> None:
     """Move the object's origin to its centre, rotate it so local +Z is the faces' normal and local +Y
     points up, then add a Track To constraint aiming +Z at the camera."""
     me = ob.data
@@ -48,7 +52,7 @@ def make_billboard(ob, camera):
     con.up_axis = 'UP_Y'
 
 
-def separate(context, kind):
+def separate(context: bpy.types.Context, kind: Literal['SELECTED', 'LOOSE']) -> list[bpy.types.Object]:
     """Run mesh.separate on the objects in Edit Mode; return the objects it created."""
     before = set(context.scene.objects)
     bpy.ops.mesh.separate(type=kind)
@@ -70,10 +74,10 @@ class MU_OT_face_camera(bpy.types.Operator):
         default='ISLAND')
 
     @classmethod
-    def poll(cls, context):
+    def poll(cls, context: bpy.types.Context) -> bool:
         return context.mode == 'EDIT_MESH'
 
-    def execute(self, context):
+    def execute(self, context: bpy.types.Context) -> OperatorResult:
         camera = context.scene.camera
         if camera is None:
             self.report({'ERROR'}, "The scene has no camera: add one (or set the scene camera) first")

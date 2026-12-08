@@ -19,7 +19,7 @@ class MU_OT_alpha_node_correct(MaterialOperator, bpy.types.Operator):
                       "transparency.\nUse this if parts of the model that should be transparent "
                       "appear opaque")
 
-    def process(self, context, mat):
+    def process(self, context: bpy.types.Context, mat: bpy.types.Material) -> bool:
         tree = mat.node_tree
         with shading_suspended(mat):
             out, shader, mix_alpha = trace_shader(tree)

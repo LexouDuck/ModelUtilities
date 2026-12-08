@@ -41,7 +41,7 @@ operator_classes = (
 )
 
 
-def draw_buttons(layout, context, compact=False):
+def draw_buttons(layout: bpy.types.UILayout, context: bpy.types.Context, compact: bool = False) -> None:
     col = layout.column(align=True)
     col.label(text="Transparency")
     col.operator(MU_OT_alpha_node_correct.bl_idname, text="Alpha Node Correct", icon='IMAGE_ALPHA')
@@ -100,7 +100,7 @@ class MU_PT_panel(bpy.types.Panel):
     bl_region_type = 'UI'
     bl_category = "Model Utils"
 
-    def draw(self, context):
+    def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
         row = layout.row()
         row.prop(context.scene, "model_utilities_scope", expand=True)
@@ -112,7 +112,7 @@ class MU_MT_menu(bpy.types.Menu):
     bl_label = "Model Utilities"
     bl_idname = "MU_MT_menu"
 
-    def draw(self, context):
+    def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
         layout.prop(context.scene, "model_utilities_scope", expand=True)
         layout.separator()
@@ -120,7 +120,7 @@ class MU_MT_menu(bpy.types.Menu):
             layout.operator(cls.bl_idname)
 
 
-def draw_menu(self, context):
+def draw_menu(self: bpy.types.Menu, context: bpy.types.Context) -> None:
     self.layout.separator()
     self.layout.menu(MU_MT_menu.bl_idname)
 

@@ -15,7 +15,7 @@ class MU_OT_transparency_correct(MaterialOperator, bpy.types.Operator):
                       "(Maya's 'alpha is luminance' off), and use dithered transparency so faces sort "
                       "correctly.\nUse this when the whole model looks more or less see-through")
 
-    def process(self, context, mat):
+    def process(self, context: bpy.types.Context, mat: bpy.types.Material) -> bool:
         tree = mat.node_tree
         changed = False
         with shading_suspended(mat):

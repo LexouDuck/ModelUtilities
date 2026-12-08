@@ -6,7 +6,7 @@ import bmesh
 import bpy
 from bpy.props import FloatProperty
 
-from .common import object_mode, scope_meshes
+from .common import OperatorResult, object_mode, scope_meshes
 
 
 class MU_OT_merge_vertices(bpy.types.Operator):
@@ -18,7 +18,7 @@ class MU_OT_merge_vertices(bpy.types.Operator):
     distance: FloatProperty(name="Distance", default=0.001, min=0.0, soft_max=0.1, precision=4,
                             subtype='DISTANCE')
 
-    def execute(self, context):
+    def execute(self, context: bpy.types.Context) -> OperatorResult:
         removed, meshes = 0, 0
         with object_mode(context):
             for ob, me in scope_meshes(context):

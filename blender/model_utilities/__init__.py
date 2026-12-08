@@ -51,7 +51,7 @@ modules = (alpha_node_correct, transparency_correct, texture_filtering, texture_
 classes = tuple(cls for module in modules for cls in module.classes)
 
 
-def register():
+def register() -> None:
     bpy.types.Scene.model_utilities_scope = EnumProperty(
         name="Affect",
         description="Which objects (and their materials) the Model Utilities buttons change",
@@ -65,7 +65,7 @@ def register():
     frame_range.register()
 
 
-def unregister():
+def unregister() -> None:
     frame_range.unregister()
     bpy.types.VIEW3D_MT_edit_mesh_faces.remove(ui.draw_menu)
     bpy.types.VIEW3D_MT_object.remove(ui.draw_menu)

@@ -2,18 +2,22 @@
 """No Shade / Cel Shade / Restore Shading (Maya scripts 11 NoShade, 13 CelShade): replace each material's
 shading with unlit or toon shading, and put the original shader back."""
 
+from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Literal
 
 import bpy
 
-from .common import (MaterialOperator, color_input, link_or_set, new_node, output_node, socket,
+from .common import (MaterialOperator, SocketValue, color_input, link_or_set, new_node, output_node, socket,
                      socket_value, source, trace_shader)
 
 
 SHADE_PREFIX = "MU_Shade"   # nodes built by No Shade / Cel Shade (deleted by Restore Shading)
 
+ShadingMode = Literal['NOSHADE', 'CEL']
 
-def remove_shading(mat):
+
+def remove_shading(mat: bpy.types.Material) -> None:
     tree = mat.node_tree
     for node in [n for n in tree.nodes if n.name.startswith(SHADE_PREFIX)]:
         tree.nodes.remove(node)
@@ -30,7 +34,7 @@ def remove_shading(mat):
             del mat[key]
 
 
-def apply_shading(mat, mode):
+def apply_shading(mat: bpy.types.Material, mode: ShadingMode) -> bool:
     """mode: 'NOSHADE' (unlit) or 'CEL' (3-step toon ramp). Returns True if applied."""
     remove_shading(mat)
     tree = mat.node_tree
@@ -43,7 +47,7 @@ def apply_shading(mat, mode):
 
     col_in = color_input(shader)
     color = socket_value(col_in) if col_in is not None else (0.8, 0.8, 0.8, 1.0)
-    alpha = None
+    alpha: SocketValue = None
     if mix_alpha is not None:
         alpha = socket_value(mix_alpha)
     elif shader.inputs.get("Alpha") is not None:
@@ -103,7 +107,7 @@ def apply_shading(mat, mode):
 
 
 @contextmanager
-def shading_suspended(mat):
+def shading_suspended(mat: bpy.types.Material) -> Iterator[None]:
     """Temporarily undo No Shade / Cel Shade so the original shader can be edited, then re-apply it
     (so it picks up the changes)."""
     mode = mat.get("mu_shading")
@@ -124,7 +128,7 @@ class MU_OT_no_shade(MaterialOperator, bpy.types.Operator):
     bl_description = ("Make every material full-lit: shows the texture / vertex colors exactly, with "
                       "no lighting (keeps transparency). Restore Shading undoes it")
 
-    def process(self, context, mat):
+    def process(self, context: bpy.types.Context, mat: bpy.types.Material) -> bool:
         return apply_shading(mat, 'NOSHADE')
 
 
@@ -134,7 +138,7 @@ class MU_OT_cel_shade(MaterialOperator, bpy.types.Operator):
     bl_description = ("Give every material simple 3-step toon lighting (EEVEE / Material Preview only). "
                       "Restore Shading undoes it")
 
-    def process(self, context, mat):
+    def process(self, context: bpy.types.Context, mat: bpy.types.Material) -> bool:
         return apply_shading(mat, 'CEL')
 
 
@@ -143,7 +147,7 @@ class MU_OT_restore_shading(MaterialOperator, bpy.types.Operator):
     bl_label = "Restore Shading"
     bl_description = "Undo No Shade / Cel Shade: reconnect the materials' original shaders"
 
-    def process(self, context, mat):
+    def process(self, context: bpy.types.Context, mat: bpy.types.Material) -> bool:
         if not mat.get("mu_shading"):
             return False
         remove_shading(mat)

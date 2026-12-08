@@ -5,10 +5,10 @@ shading for every mesh."""
 import bpy
 from bpy.props import BoolProperty
 
-from .common import object_mode, scope_meshes
+from .common import OperatorMixin, OperatorResult, object_mode, scope_meshes
 
 
-def clear_custom_normals(context, ob):
+def clear_custom_normals(context: bpy.types.Context, ob: bpy.types.Object) -> None:
     if not ob.data.has_custom_normals:
         return
     with context.temp_override(object=ob, active_object=ob, selected_objects=[ob],
@@ -16,15 +16,17 @@ def clear_custom_normals(context, ob):
         bpy.ops.mesh.customdata_custom_splitnormals_clear()
 
 
-class _ShadeEdgesOperator:
+class _ShadeEdgesOperator(OperatorMixin):
+    """Soften / Harden All Edges: the subclasses set smooth (True: smooth shading, False: flat)."""
     bl_options = {'REGISTER', 'UNDO'}
 
     clear_custom: BoolProperty(
         name="Clear Custom Normals", default=True,
         description="Remove the normals imported from the file (glTF, FBX...), which otherwise "
                     "override smooth/flat shading")
+    smooth = True   # set by each subclass
 
-    def execute(self, context):
+    def execute(self, context: bpy.types.Context) -> OperatorResult:
         count = 0
         with object_mode(context):
             for ob, me in scope_meshes(context):

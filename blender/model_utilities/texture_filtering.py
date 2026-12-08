@@ -13,7 +13,7 @@ class MU_OT_unfilter_textures(ImageNodeOperator, bpy.types.Operator):
     bl_label = "Unfilter All Textures"
     bl_description = "Make every texture unfiltered (Closest: pixelated, like the original console)"
 
-    def process(self, node):
+    def process(self, node: bpy.types.ShaderNodeTexImage) -> bool:
         changed = node.interpolation != 'Closest'
         node.interpolation = 'Closest'
         return changed
@@ -31,7 +31,7 @@ class MU_OT_filter_textures(ImageNodeOperator, bpy.types.Operator):
                ('Smart', "Smart", "Bicubic when magnifying, otherwise bilinear (EEVEE: linear)")],
         default='Linear')
 
-    def process(self, node):
+    def process(self, node: bpy.types.ShaderNodeTexImage) -> bool:
         changed = node.interpolation != self.interpolation
         node.interpolation = self.interpolation
         return changed
