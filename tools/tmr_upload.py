@@ -29,7 +29,8 @@ that ends the session the cookies belong to.
 
 Uploads already sent are recorded in tmr_uploaded.tsv and skipped on the next run,
 so an interrupted batch can be resumed by running the script again. The site's
-response to each upload is saved in tmr_responses/.
+response to each upload is saved in tmr_responses/. If the network is lost, the script stops
+after --timeout seconds (180 by default) without any data going through.
 """
 
 from __future__ import annotations
@@ -75,6 +76,19 @@ SECTION_ALIASES: dict[str, str] = {
 }
 
 DEFAULT_NOTES = ""
+
+# network timeouts (curl has none by default, so a lost connection made it wait forever)
+CONNECT_TIMEOUT = 30    # seconds to reach the site
+STALL_TIMEOUT = 180     # seconds without any data sent or received before giving up (--timeout)
+# curl exit codes for network failures, and what they mean for an upload
+CURL_ERRORS: dict[int, str] = {
+    6: "could not resolve the site's address (no network?)",
+    7: "could not connect to the site (no network?)",
+    28: "the connection stalled (network lost?)",
+    52: "the site closed the connection without answering",
+    55: "the connection was lost while sending",
+    56: "the connection was lost while receiving the answer",
+}
 
 
 # ---------------------------------------------------------------- table
@@ -148,11 +162,16 @@ def read_auth(path: str) -> tuple[str, str]:
     return cookie, agent
 
 
-def curl_config(cookie: str, agent: str, referer: str | None = None) -> str:
-    """curl options passed on stdin (-K -), so the cookies don't show up in the process list."""
+def curl_config(cookie: str, agent: str, referer: str | None = None, timeout: float = STALL_TIMEOUT) -> str:
+    """curl options passed on stdin (-K -), so the cookies don't show up in the process list.
+    timeout: give up after this many seconds without any data sent or received."""
     def q(s: str) -> str:
         return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
-    lines = ["header = " + q("Cookie: " + cookie), "user-agent = " + q(agent)]
+    lines = ["header = " + q("Cookie: " + cookie), "user-agent = " + q(agent),
+             "connect-timeout = %d" % CONNECT_TIMEOUT,
+             # under 1 byte/s for that long: the connection is dead (while the site processes an
+             # upload, nothing flows either: hence the generous default)
+             "speed-limit = 1", "speed-time = %d" % max(1, round(timeout))]
     if referer:
         lines.append("referer = " + q(referer))
         lines.append("header = " + q("Origin: " + SITE))
@@ -171,11 +190,11 @@ def looks_blocked(body: str) -> bool:
     return "<title>Just a moment...</title>" in body or "cf-chl-opt" in body
 
 
-def fetch_form(cookie: str, agent: str) -> tuple[str, Sections]:
+def fetch_form(cookie: str, agent: str, timeout: float = STALL_TIMEOUT) -> tuple[str, Sections]:
     """The upload page: checks the login, gives the session_key and the existing sections."""
-    code, out, err = run_curl(["-w", "\n%{http_code}", FORM_PAGE], curl_config(cookie, agent))
+    code, out, err = run_curl(["-w", "\n%{http_code}", FORM_PAGE], curl_config(cookie, agent, timeout=timeout))
     if code:
-        sys.exit("Could not load %s: %s" % (FORM_PAGE, err))
+        sys.exit("Could not load %s: %s" % (FORM_PAGE, CURL_ERRORS.get(code, err)))
     body, _, status = out.decode("utf-8", "replace").rpartition("\n")
     if looks_blocked(body):
         sys.exit("Cloudflare blocked the request (HTTP %s). Copy fresh headers from the browser "
@@ -292,14 +311,23 @@ def upload(
     key: str,
     cookie: str,
     agent: str,
+    timeout: float = STALL_TIMEOUT,
 ) -> tuple[str, str, str]:
-    """Sends the form; returns (http status, redirect URL, response body)."""
+    """Sends the form; returns (http status, redirect URL, response body).
+    Raises RuntimeError if it couldn't be sent, or no answer came back."""
     args = ["-w", "\n%{http_code}\t%{redirect_url}", POST_URL]
     for k, v in fields + [("session_key", key)] + list(FIXED_FIELDS.items()):
         args += ["--form-string", "%s=%s" % (k, v)]
     for field, path, mime in files:
         args += ["-F", file_arg(field, path, mime)]
-    code, out, err = run_curl(args, curl_config(cookie, agent, FORM_PAGE))
+    code, out, err = run_curl(args, curl_config(cookie, agent, FORM_PAGE, timeout))
+    if code in (6, 7):   # nothing was sent
+        raise RuntimeError(CURL_ERRORS[code] + "; nothing was sent")
+    if code in CURL_ERRORS:
+        raise RuntimeError(
+            "%s (%s).\n  The upload may still have reached the site: check your submissions there before "
+            "running the script again,\n  or it would be sent twice (if it did arrive, add its folder to %s)."
+            % (CURL_ERRORS[code], err, DONE_LOG))
     if code:
         raise RuntimeError("curl failed: %s" % err)
     body, _, tail = out.decode("utf-8", "replace").rpartition("\n")
@@ -329,6 +357,9 @@ def main() -> None:
                     help="with --dry-run: don't load the upload page (all categories shown as new sections)")
     ap.add_argument("--limit", type=int, default=0, help="stop after sending this many")
     ap.add_argument("--delay", type=float, default=20, help="seconds between uploads (default 20)")
+    ap.add_argument("--timeout", type=float, default=STALL_TIMEOUT,
+                    help="give up when nothing is sent or received for this many seconds, e.g. when the "
+                         "network is lost (default %d)" % STALL_TIMEOUT)
     ap.add_argument("--notes", default=DEFAULT_NOTES, help="notes for every submission (a notes column overrides it)")
     ap.add_argument("--notes-file", help="read --notes from a file")
     ap.add_argument("--credits", default="", help="contributors for every submission")
@@ -353,7 +384,7 @@ def main() -> None:
         key, sections, cookie, agent = "", {}, "", ""
     else:
         cookie, agent = read_auth(args.auth)
-        key, sections = fetch_form(cookie, agent)
+        key, sections = fetch_form(cookie, agent, args.timeout)
         print("Logged in. Existing sections: %s" % ", ".join(v[1] for v in sections.values()))
 
     sent = failed = skipped = 0
@@ -381,7 +412,7 @@ def main() -> None:
         if sent:
             time.sleep(args.delay)
         try:
-            status, location, body = upload(folder, fields, files, key, cookie, agent)
+            status, location, body = upload(folder, fields, files, key, cookie, agent, args.timeout)
         except RuntimeError as e:
             print("  FAILED: %s" % e)
             failed += 1
