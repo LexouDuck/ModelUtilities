@@ -8,8 +8,17 @@ from typing import Literal
 
 import bpy
 
-from .common import (MaterialOperator, SocketValue, color_input, link_or_set, new_node, output_node, socket,
-                     socket_value, source, trace_shader)
+from .common import (
+    MaterialOperator, 
+    SocketValue, 
+    color_input, 
+    link_or_set, 
+    new_node, 
+    output_node, 
+    socket,
+    socket_value, 
+    source, 
+    trace_shader)
 
 
 SHADE_PREFIX = "MU_Shade"   # nodes built by No Shade / Cel Shade (deleted by Restore Shading)
@@ -61,17 +70,23 @@ def apply_shading(mat: bpy.types.Material, mode: ShadingMode) -> bool:
     emit.inputs["Strength"].default_value = 1.0
 
     if mode == 'CEL':
-        diffuse = new_node(tree, 'ShaderNodeBsdfDiffuse', SHADE_PREFIX + "_Diffuse",
-                           "MU: Cel Lighting", (x - 1000, y))
+        diffuse = new_node(tree,
+            'ShaderNodeBsdfDiffuse',
+            SHADE_PREFIX + "_Diffuse",
+            "MU: Cel Lighting", (x - 1000, y))
         diffuse.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
         normal = shader.inputs.get("Normal")
         if normal is not None and source(normal) is not None:
             tree.links.new(source(normal), diffuse.inputs["Normal"])
-        to_rgb = new_node(tree, 'ShaderNodeShaderToRGB', SHADE_PREFIX + "_ToRGB",
-                          "MU: Cel Lighting", (x - 800, y))
+        to_rgb = new_node(tree,
+            'ShaderNodeShaderToRGB',
+            SHADE_PREFIX + "_ToRGB",
+            "MU: Cel Lighting", (x - 800, y))
         tree.links.new(diffuse.outputs["BSDF"], to_rgb.inputs["Shader"])
-        ramp = new_node(tree, 'ShaderNodeValToRGB', SHADE_PREFIX + "_Ramp",
-                        "MU: Cel Ramp", (x - 640, y))
+        ramp = new_node(tree,
+            'ShaderNodeValToRGB',
+            SHADE_PREFIX + "_Ramp",
+            "MU: Cel Ramp", (x - 640, y))
         cr = ramp.color_ramp
         cr.interpolation = 'CONSTANT'
         steps = [(0.05, 0.1), (0.25, 0.5), (0.50, 1.0)]   # same 3 steps as the Maya rampShader
@@ -82,8 +97,10 @@ def apply_shading(mat: bpy.types.Material, mode: ShadingMode) -> bool:
         for pos, val in steps[1:]:
             cr.elements.new(pos).color = (val,) * 3 + (1.0,)
         tree.links.new(to_rgb.outputs["Color"], ramp.inputs["Fac"])
-        mul = new_node(tree, 'ShaderNodeMix', SHADE_PREFIX + "_Multiply",
-                       "MU: Cel x Color", (x - 380, y))
+        mul = new_node(tree,
+            'ShaderNodeMix',
+            SHADE_PREFIX + "_Multiply",
+            "MU: Cel x Color", (x - 380, y))
         mul.data_type = 'RGBA'
         mul.blend_type = 'MULTIPLY'
         mul.inputs[0].default_value = 1.0
@@ -95,8 +112,10 @@ def apply_shading(mat: bpy.types.Material, mode: ShadingMode) -> bool:
 
     final = emit.outputs["Emission"]
     if alpha is not None:
-        transp = new_node(tree, 'ShaderNodeBsdfTransparent', SHADE_PREFIX + "_Transparent",
-                          label, (x - 200, y + 140))
+        transp = new_node(tree,
+            'ShaderNodeBsdfTransparent',
+            SHADE_PREFIX + "_Transparent",
+            label, (x - 200, y + 140))
         mix = new_node(tree, 'ShaderNodeMixShader', SHADE_PREFIX + "_AlphaMix", label, (x, y))
         link_or_set(tree, alpha, mix.inputs[0])
         tree.links.new(transp.outputs[0], mix.inputs[1])
@@ -125,8 +144,9 @@ def shading_suspended(mat: bpy.types.Material) -> Iterator[None]:
 class MU_OT_no_shade(MaterialOperator, bpy.types.Operator):
     bl_idname = "model_utilities.no_shade"
     bl_label = "No Shade"
-    bl_description = ("Make every material full-lit: shows the texture / vertex colors exactly, with "
-                      "no lighting (keeps transparency). Restore Shading undoes it")
+    bl_description = (
+        "Make every material full-lit: shows the texture / vertex colors exactly, with no lighting (keeps transparency). "
+        "Restore Shading undoes it")
 
     def process(self, context: bpy.types.Context, mat: bpy.types.Material) -> bool:
         return apply_shading(mat, 'NOSHADE')
@@ -135,8 +155,9 @@ class MU_OT_no_shade(MaterialOperator, bpy.types.Operator):
 class MU_OT_cel_shade(MaterialOperator, bpy.types.Operator):
     bl_idname = "model_utilities.cel_shade"
     bl_label = "Cel Shade"
-    bl_description = ("Give every material simple 3-step toon lighting (EEVEE / Material Preview only). "
-                      "Restore Shading undoes it")
+    bl_description = (
+        "Give every material simple 3-step toon lighting (EEVEE / Material Preview only). "
+        "Restore Shading undoes it")
 
     def process(self, context: bpy.types.Context, mat: bpy.types.Material) -> bool:
         return apply_shading(mat, 'CEL')

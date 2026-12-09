@@ -115,9 +115,9 @@ to save the icons **inside** the model's folder instead (the folder of the textu
 named simply `icon-small.png` and `icon-large.png`:
 
 ```
-Buildings/Melee/Protoss/Pylon/Pylon_Diffuse.png
-Buildings/Melee/Protoss/Pylon/icon-small.png     <- Small
-Buildings/Melee/Protoss/Pylon/icon-large.png     <- Large
+Buildings/Versus/Protoss/Pylon/Pylon_Diffuse.png
+Buildings/Versus/Protoss/Pylon/icon-small.png     <- Small
+Buildings/Versus/Protoss/Pylon/icon-large.png     <- Large
 ```
 
 (The names are the suffixes set in the preferences, without their leading `_`.)

@@ -27,9 +27,9 @@ def incandesce_on(context: bpy.types.Context) -> bool:
 class MU_OT_incandesce(bpy.types.Operator):
     bl_idname = "model_utilities.incandesce"
     bl_label = "Incandesce"
-    bl_description = ("Toggle the full-lit look in Solid viewport mode: Flat lighting, showing textures.\n"
-                      "(Maya's Incandesce faked this in the legacy viewport; for Material Preview and "
-                      "renders use No Shade)")
+    bl_description = (
+        "Toggle the full-lit look in Solid viewport mode: Flat lighting, showing textures.\n"
+        "(Maya's Incandesce faked this in the legacy viewport; for Material Preview and renders use No Shade)")
     bl_options = {'REGISTER'}
 
     def execute(self, context: bpy.types.Context) -> OperatorResult:

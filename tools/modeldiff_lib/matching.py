@@ -38,9 +38,16 @@ def without_stem(name: str, stem: str) -> str:
     return name.replace(stem.lower(), '\0') if len(stem) >= 4 else name
 
 
-def match(names_a: Sequence[str], names_b: Sequence[str], stem_a: str = '', stem_b: str = '',
-          key: Callable[[str], str] | None = None, content: Callable[[str, str], float] | None = None,
-          seed: Mapping[str, str] | None = None, min_similarity: float = 0.6) -> dict[str, str]:
+def match(
+    names_a: Sequence[str],
+    names_b: Sequence[str],
+    stem_a: str = '',
+    stem_b: str = '',
+    key: Callable[[str], str] | None = None,
+    content: Callable[[str, str], float] | None = None,
+    seed: Mapping[str, str] | None = None,
+    min_similarity: float = 0.6,
+) -> dict[str, str]:
     """Pair the names of a with the names of b. -> {name in a: name in b} (unpaired names are left out)
 
     key(name): what makes 2 names the same (step 2), e.g. a texture's name without its extension.

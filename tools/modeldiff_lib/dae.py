@@ -13,12 +13,41 @@ Element = ET.Element
 #              or ('morph', geometry or controller it applies to, number of morph targets)
 Controller = Tuple[str, str, Union[List[str], int]]
 
-CHANNELS = ('emission', 'ambient', 'diffuse', 'specular', 'shininess', 'reflective', 'reflectivity',
-            'transparent', 'transparency', 'index_of_refraction')
+CHANNELS = (
+    'emission',
+    'ambient',
+    'diffuse',
+    'specular',
+    'shininess',
+    'reflective',
+    'reflectivity',
+    'transparent',
+    'transparency',
+    'index_of_refraction'
+)
 # the common material property names (the same in every format's summary)
-NAMES = {'emission': 'emissive', 'diffuse': 'color', 'index_of_refraction': 'refraction index'}
-COLORS = ('emission', 'ambient', 'diffuse', 'specular', 'reflective', 'transparent')
-PRIMITIVES = ('triangles', 'polylist', 'polygons', 'tristrips', 'trifans', 'lines', 'linestrips')
+NAMES = {
+    'emission': 'emissive',
+    'diffuse': 'color',
+    'index_of_refraction': 'refraction index',
+}
+COLORS = (
+    'emission',
+    'ambient',
+    'diffuse',
+    'specular',
+    'reflective',
+    'transparent'
+)
+PRIMITIVES = (
+    'triangles',
+    'polylist',
+    'polygons',
+    'tristrips',
+    'trifans',
+    'lines',
+    'linestrips'
+)
 
 
 def _strip_ns(root: Element) -> Element:
@@ -377,7 +406,8 @@ def read_dae(path: str) -> Model:
         lib = root.find('library_animations')
         if lib is not None and len(lib):
             start, end, channels, keys = _times(doc, lib)
-            model.animations['(scene animation)'] = ((end - start) if start is not None and end is not None else None,
-                                                     channels,
-                                                     keyframes(keys))
+            model.animations['(scene animation)'] = (
+                (end - start) if start is not None and end is not None else None,
+                channels,
+                keyframes(keys))
     return model

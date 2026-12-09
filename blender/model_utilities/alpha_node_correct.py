@@ -15,9 +15,10 @@ ALPHA_PREFIX = "MU_Alpha"   # transparency mix inserted for shaders without an A
 class MU_OT_alpha_node_correct(MaterialOperator, bpy.types.Operator):
     bl_idname = "model_utilities.alpha_node_correct"
     bl_label = "Alpha Node Correct"
-    bl_description = ("Plug each material's texture alpha into its shader's Alpha, and use dithered "
-                      "transparency.\nUse this if parts of the model that should be transparent "
-                      "appear opaque")
+    bl_description = (
+        "Plug each material's texture alpha into its shader's Alpha, and use dithered transparency.\n"
+        "Use this if parts of the model that should be transparent appear opaque"
+    )
 
     def process(self, context: bpy.types.Context, mat: bpy.types.Material) -> bool:
         tree = mat.node_tree

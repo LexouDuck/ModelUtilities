@@ -23,21 +23,45 @@ Props70 = Dict[str, List[Prop]]       # Properties70 / Properties60: name -> val
 KTIME_PER_SECOND = 46186158000
 AXES: dict[int, str] = {0: 'X', 1: 'Y', 2: 'Z'}
 # material properties (Properties70 names) shown, and the texture slots
-MATERIAL_PROPS = ('DiffuseColor', 'DiffuseFactor', 'AmbientColor', 'EmissiveColor', 'EmissiveFactor',
-                  'SpecularColor', 'SpecularFactor', 'Shininess', 'ShininessExponent', 'ReflectionFactor',
-                  'TransparentColor', 'TransparencyFactor', 'Opacity')
+MATERIAL_PROPS = (
+    'DiffuseColor',
+    'DiffuseFactor',
+    'AmbientColor',
+    'EmissiveColor',
+    'EmissiveFactor',
+    'SpecularColor',
+    'SpecularFactor',
+    'Shininess',
+    'ShininessExponent',
+    'ReflectionFactor',
+    'TransparentColor',
+    'TransparencyFactor',
+    'Opacity')
 # the common material property names (the same in every format's summary); others: 'DiffuseFactor' ->
 # 'diffuse factor'...
-NAMES: dict[str, str] = {'DiffuseColor': 'color', 'AmbientColor': 'ambient', 'EmissiveColor': 'emissive',
-         'SpecularColor': 'specular', 'ShininessExponent': 'shininess', 'Shininess': 'shininess (old)',
-         'TransparentColor': 'transparent', 'Opacity': 'opacity', 'NormalMap': 'normal', 'Bump': 'bump'}
+NAMES: dict[str, str] = {
+    'DiffuseColor': 'color',
+    'AmbientColor': 'ambient',
+    'EmissiveColor': 'emissive',
+    'SpecularColor': 'specular',
+    'ShininessExponent': 'shininess',
+    'Shininess': 'shininess (old)',
+    'TransparentColor': 'transparent',
+    'Opacity': 'opacity',
+    'NormalMap': 'normal',
+    'Bump': 'bump',
+}
 
 
 def _label(key: str) -> str:
     return NAMES.get(key) or re.sub(r'(?<!^)(?=[A-Z])', ' ', key).lower()
 LAYER_ATTRS: dict[str, str] = {
-    'LayerElementNormal': 'normals', 'LayerElementColor': 'colors', 'LayerElementTangent': 'tangents',
-    'LayerElementBinormal': 'binormals', 'LayerElementSmoothing': 'smoothing'}
+    'LayerElementNormal': 'normals',
+    'LayerElementColor': 'colors',
+    'LayerElementTangent': 'tangents',
+    'LayerElementBinormal': 'binormals',
+    'LayerElementSmoothing': 'smoothing',
+}
 
 
 class Node:
@@ -63,8 +87,14 @@ class Node:
 
 # ('c': byte arrays written by some exporters, like 'b')
 # type code -> (array code, bytes per item)
-ARRAY_TYPES: dict[str, tuple[str, int]] = {'f': ('f', 4), 'd': ('d', 8), 'l': ('q', 8), 'i': ('i', 4),
-                                           'b': ('b', 1), 'c': ('B', 1)}
+ARRAY_TYPES: dict[str, tuple[str, int]] = {
+    'f': ('f', 4),
+    'd': ('d', 8),
+    'l': ('q', 8),
+    'i': ('i', 4),
+    'b': ('b', 1),
+    'c': ('B', 1),
+}
 
 
 def _read_props(data: memoryview, pos: int, count: int) -> tuple[list[Prop], int]:
@@ -72,18 +102,12 @@ def _read_props(data: memoryview, pos: int, count: int) -> tuple[list[Prop], int
     for _ in range(count):
         t = chr(data[pos])
         pos += 1
-        if t == 'Y':
-            props.append(struct.unpack_from('<h', data, pos)[0]); pos += 2
-        elif t == 'C':
-            props.append(bool(data[pos])); pos += 1
-        elif t == 'I':
-            props.append(struct.unpack_from('<i', data, pos)[0]); pos += 4
-        elif t == 'F':
-            props.append(struct.unpack_from('<f', data, pos)[0]); pos += 4
-        elif t == 'D':
-            props.append(struct.unpack_from('<d', data, pos)[0]); pos += 8
-        elif t == 'L':
-            props.append(struct.unpack_from('<q', data, pos)[0]); pos += 8
+        if t == 'Y':    props.append(struct.unpack_from('<h', data, pos)[0]); pos += 2
+        elif t == 'C':  props.append(bool(data[pos])); pos += 1
+        elif t == 'I':  props.append(struct.unpack_from('<i', data, pos)[0]); pos += 4
+        elif t == 'F':  props.append(struct.unpack_from('<f', data, pos)[0]); pos += 4
+        elif t == 'D':  props.append(struct.unpack_from('<d', data, pos)[0]); pos += 8
+        elif t == 'L':  props.append(struct.unpack_from('<q', data, pos)[0]); pos += 8
         elif t in ('S', 'R'):
             n = struct.unpack_from('<I', data, pos)[0]; pos += 4
             raw = bytes(data[pos:pos + n]); pos += n

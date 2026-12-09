@@ -26,9 +26,11 @@ class MU_OT_filter_textures(ImageNodeOperator, bpy.types.Operator):
 
     interpolation: EnumProperty(
         name="Interpolation",
-        items=[('Linear', "Linear", "Bilinear filtering"),
-               ('Cubic', "Cubic", "Smoother, blurrier filtering"),
-               ('Smart', "Smart", "Bicubic when magnifying, otherwise bilinear (EEVEE: linear)")],
+        items=[
+            ('Linear', "Linear", "Bilinear filtering"),
+            ('Cubic', "Cubic", "Smoother, blurrier filtering"),
+            ('Smart', "Smart", "Bicubic when magnifying, otherwise bilinear (EEVEE: linear)"),
+        ],
         default='Linear')
 
     def process(self, node: bpy.types.ShaderNodeTexImage) -> bool:

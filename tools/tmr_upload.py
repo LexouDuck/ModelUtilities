@@ -61,8 +61,10 @@ DONE_LOG = "tmr_uploaded.tsv"
 RESPONSES = "tmr_responses"
 
 MAX_ZIP = 250 * 1024 * 1024
-ICONS: tuple[tuple[str, str, tuple[int, int]], ...] = (("icon", "icon-small.png", (148, 125)),
-         ("preview-icon", "icon-large.png", (750, 650)))
+ICONS: tuple[tuple[str, str, tuple[int, int]], ...] = (
+    ("icon", "icon-small.png", (148, 125)),
+    ("preview-icon", "icon-large.png", (750, 650))
+)
 PREVIEW = "preview.glb"
 
 # uploads.tsv category -> name of an existing section on the game's page.
@@ -217,8 +219,11 @@ def resolve_section(category: str, sections: Sections) -> tuple[str, str, str]:
     return "new", category.strip(), "NEW: " + category.strip()
 
 
-def prepare(row: Row, sections: Sections,
-            args: argparse.Namespace) -> tuple[str, list[Field], list[FileField], str]:
+def prepare(
+    row: Row,
+    sections: Sections,
+    args: argparse.Namespace,
+) -> tuple[str, list[Field], list[FileField], str]:
     """The form for one row: (folder, fields, files, section label), or raises ValueError with the
     reason it can't be sent."""
     folder = row.get("folder", "").strip().strip("/")
@@ -280,8 +285,14 @@ def file_arg(field: str, path: str, mime: str) -> str:
 
 # ---------------------------------------------------------------- upload
 
-def upload(folder: str, fields: list[Field], files: list[FileField], key: str, cookie: str,
-           agent: str) -> tuple[str, str, str]:
+def upload(
+    folder: str,
+    fields: list[Field],
+    files: list[FileField],
+    key: str,
+    cookie: str,
+    agent: str,
+) -> tuple[str, str, str]:
     """Sends the form; returns (http status, redirect URL, response body)."""
     args = ["-w", "\n%{http_code}\t%{redirect_url}", POST_URL]
     for k, v in fields + [("session_key", key)] + list(FIXED_FIELDS.items()):

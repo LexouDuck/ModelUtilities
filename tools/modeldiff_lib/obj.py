@@ -8,20 +8,57 @@ from . import Material, Mesh, Model, Point, basename, find_file, nums
 
 # MTL texture maps -> property names
 MAPS: dict[str, str] = {
-    'map_kd': 'color map', 'map_ka': 'ambient map', 'map_ks': 'specular map', 'map_ns': 'shininess map',
-    'map_d': 'opacity map', 'map_tr': 'transparency map', 'map_bump': 'bump map', 'bump': 'bump map',
-    'norm': 'normal map', 'map_kn': 'normal map', 'map_ke': 'emissive map', 'disp': 'displacement map',
-    'decal': 'decal map', 'refl': 'reflection map', 'map_pr': 'roughness map', 'map_pm': 'metallic map',
-    'map_ps': 'sheen map', 'map_aat': 'anti-aliasing map',
+    'map_kd': 'color map',
+    'map_ka': 'ambient map',
+    'map_ks': 'specular map',
+    'map_ns': 'shininess map',
+    'map_d': 'opacity map',
+    'map_tr': 'transparency map',
+    'map_bump': 'bump map',
+    'bump': 'bump map',
+    'norm': 'normal map',
+    'map_kn': 'normal map',
+    'map_ke': 'emissive map',
+    'disp': 'displacement map',
+    'decal': 'decal map',
+    'refl': 'reflection map',
+    'map_pr': 'roughness map',
+    'map_pm': 'metallic map',
+    'map_ps': 'sheen map',
+    'map_aat': 'anti-aliasing map',
 }
 VALUES: dict[str, str] = {
-    'kd': 'color', 'ka': 'ambient', 'ks': 'specular', 'ke': 'emissive', 'ns': 'shininess',
-    'd': 'opacity', 'tr': 'transparency', 'illum': 'illumination model', 'ni': 'refraction index',
-    'tf': 'transmission filter', 'pr': 'roughness', 'pm': 'metallic', 'ps': 'sheen', 'pc': 'clearcoat',
+    'kd': 'color',
+    'ka': 'ambient',
+    'ks': 'specular',
+    'ke': 'emissive',
+    'ns': 'shininess',
+    'd': 'opacity',
+    'tr': 'transparency',
+    'illum': 'illumination model',
+    'ni': 'refraction index',
+    'tf': 'transmission filter',
+    'pr': 'roughness',
+    'pm': 'metallic',
+    'ps': 'sheen',
+    'pc': 'clearcoat',
 }
 # number of arguments of the texture map options
-MAP_OPTIONS: dict[str, int] = {'-blendu': 1, '-blendv': 1, '-bm': 1, '-boost': 1, '-cc': 1, '-clamp': 1, '-imfchan': 1,
-               '-mm': 2, '-o': 3, '-s': 3, '-t': 3, '-texres': 1, '-type': 1}
+MAP_OPTIONS: dict[str, int] = {
+    '-blendu': 1,
+    '-blendv': 1,
+    '-bm': 1,
+    '-boost': 1,
+    '-cc': 1,
+    '-clamp': 1,
+    '-imfchan': 1,
+    '-mm': 2,
+    '-o': 3,
+    '-s': 3,
+    '-t': 3,
+    '-texres': 1,
+    '-type': 1,
+}
 
 
 def _float(text: str) -> float:

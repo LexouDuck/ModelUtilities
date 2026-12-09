@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Model Utilities: one-click fixes for imported / ripped / low-poly models.
 
-Blender port of the Maya shelf scripts in maya/scripts/ (01 to 17). The two screenshot scripts
-(18, 19) are covered by the separate "TMR Icons" add-on.
+Blender port of the Maya shelf scripts in maya/scripts/ (01 to 17).
+The two screenshot scripts (18, 19) are covered by the separate "TMR Icons" add-on.
 
     Maya script                  Blender operator (model_utilities.*), its file, what it does
     01 AlphaNodeCorrect      -> alpha_node_correct    alpha_node_correct.py    texture Alpha -> shader Alpha
@@ -40,14 +40,36 @@ and the operator search (F3).
 import bpy
 from bpy.props import EnumProperty
 
-from . import (alpha_node_correct, edge_shading, face_camera, frame_range, incandesce, merge_vertices,
-               shading, texture_filtering, texture_mirroring, texture_tiling, transparency_correct, ui,
-               vertex_colors)
+from . import (
+    alpha_node_correct,
+    edge_shading,
+    face_camera,
+    frame_range,
+    incandesce,
+    merge_vertices,
+    shading,
+    texture_filtering,
+    texture_mirroring,
+    texture_tiling,
+    transparency_correct,
+    ui,
+    vertex_colors)
 
 
 # modules with operators / UI classes to register (frame_range registers its own, with its handlers)
-modules = (alpha_node_correct, transparency_correct, texture_filtering, texture_mirroring, texture_tiling,
-           vertex_colors, shading, incandesce, merge_vertices, edge_shading, face_camera, ui)
+modules = (
+    alpha_node_correct,
+    transparency_correct,
+    texture_filtering,
+    texture_mirroring,
+    texture_tiling,
+    vertex_colors,
+    shading,
+    incandesce,
+    merge_vertices,
+    edge_shading,
+    face_camera,
+    ui)
 classes = tuple(cls for module in modules for cls in module.classes)
 
 
@@ -55,8 +77,10 @@ def register() -> None:
     bpy.types.Scene.model_utilities_scope = EnumProperty(
         name="Affect",
         description="Which objects (and their materials) the Model Utilities buttons change",
-        items=[('ALL', "Whole Scene", "Every object in the scene, like the Maya scripts"),
-               ('SELECTED', "Selected", "Only the selected objects")],
+        items=[
+            ('ALL', "Whole Scene", "Every object in the scene, like the Maya scripts"),
+            ('SELECTED', "Selected", "Only the selected objects"),
+        ],
         default='ALL')
     for cls in classes:
         bpy.utils.register_class(cls)

@@ -11,8 +11,11 @@ from .common import OperatorMixin, OperatorResult, object_mode, scope_meshes
 def clear_custom_normals(context: bpy.types.Context, ob: bpy.types.Object) -> None:
     if not ob.data.has_custom_normals:
         return
-    with context.temp_override(object=ob, active_object=ob, selected_objects=[ob],
-                               selected_editable_objects=[ob]):
+    with context.temp_override(object=ob,
+        active_object=ob,
+        selected_objects=[ob],
+        selected_editable_objects=[ob]
+    ):
         bpy.ops.mesh.customdata_custom_splitnormals_clear()
 
 
@@ -22,8 +25,7 @@ class _ShadeEdgesOperator(OperatorMixin):
 
     clear_custom: BoolProperty(
         name="Clear Custom Normals", default=True,
-        description="Remove the normals imported from the file (glTF, FBX...), which otherwise "
-                    "override smooth/flat shading")
+        description="Remove the normals imported from the file (glTF, FBX...), which otherwise override smooth/flat shading")
     smooth = True   # set by each subclass
 
     def execute(self, context: bpy.types.Context) -> OperatorResult:

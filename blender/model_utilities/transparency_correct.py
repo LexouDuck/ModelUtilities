@@ -11,9 +11,9 @@ from .shading import shading_suspended
 class MU_OT_transparency_correct(MaterialOperator, bpy.types.Operator):
     bl_idname = "model_utilities.transparency_correct"
     bl_label = "Transparency Correct"
-    bl_description = ("Take transparency from the textures' alpha channel instead of their color "
-                      "(Maya's 'alpha is luminance' off), and use dithered transparency so faces sort "
-                      "correctly.\nUse this when the whole model looks more or less see-through")
+    bl_description = (
+        "Take transparency from the textures' alpha channel instead of their color, and use dithered transparency so faces sort correctly.\n"
+        "Use this when the whole model looks more or less see-through")
 
     def process(self, context: bpy.types.Context, mat: bpy.types.Material) -> bool:
         tree = mat.node_tree

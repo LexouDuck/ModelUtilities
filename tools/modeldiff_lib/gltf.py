@@ -13,16 +13,42 @@ from . import Channel, Material, Mesh, Model, basename, find_file, keyframes, nu
 Json = Dict[str, Any]   # a JSON object of the file
 
 COMPONENTS: dict[int, tuple[str, int]] = {   # componentType -> (struct code, bytes)
-    5120: ('b', 1), 5121: ('B', 1), 5122: ('h', 2), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}
-SIZES: dict[str, int] = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT2': 4, 'MAT3': 9, 'MAT4': 16}
-FILTERS: dict[int, str] = {9728: 'nearest', 9729: 'linear', 9984: 'nearest mipmap nearest',
-                           9985: 'linear mipmap nearest', 9986: 'nearest mipmap linear', 9987: 'linear mipmap linear'}
-WRAPS: dict[int, str] = {10497: 'repeat', 33648: 'mirror', 33071: 'clamp'}
+    5120: ('b', 1),
+    5121: ('B', 1),
+    5122: ('h', 2),
+    5123: ('H', 2),
+    5125: ('I', 4),
+    5126: ('f', 4),
+}
+SIZES: dict[str, int] = {
+    'SCALAR': 1,
+    'VEC2': 2,
+    'VEC3': 3,
+    'VEC4': 4,
+    'MAT2': 4,
+    'MAT3': 9,
+    'MAT4': 16,
+}
+FILTERS: dict[int, str] = {
+    9728: 'nearest',
+    9729: 'linear',
+    9984: 'nearest mipmap nearest',
+    9985: 'linear mipmap nearest',
+    9986: 'nearest mipmap linear',
+    9987: 'linear mipmap linear',
+}
+WRAPS: dict[int, str] = {
+    10497: 'repeat',
+    33648: 'mirror',
+    33071: 'clamp',
+}
 TEXTURE_SLOTS: tuple[tuple[str | None, str, str], ...] = (   # (parent object, texture key, label)
     ('pbrMetallicRoughness', 'baseColorTexture', 'color map'),
     ('pbrMetallicRoughness', 'metallicRoughnessTexture', 'metallic/roughness map'),
-    (None, 'normalTexture', 'normal map'), (None, 'occlusionTexture', 'occlusion map'),
-    (None, 'emissiveTexture', 'emissive map'))
+    (None, 'normalTexture', 'normal map'),
+    (None, 'occlusionTexture', 'occlusion map'),
+    (None, 'emissiveTexture', 'emissive map')
+)
 
 
 class _Gltf:

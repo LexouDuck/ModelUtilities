@@ -119,8 +119,10 @@ def output_node(tree: bpy.types.NodeTree) -> bpy.types.Node | None:
     return outputs[0] if outputs else None
 
 
-def trace_shader(tree: bpy.types.NodeTree) -> tuple[bpy.types.Node | None, bpy.types.Node | None,
-                                                bpy.types.NodeSocket | None]:
+def trace_shader(tree: bpy.types.NodeTree) -> tuple[
+    bpy.types.Node | None,
+    bpy.types.Node | None,
+    bpy.types.NodeSocket | None]:
     """Find the material's main shader, walking down from the output through Mix/Add shaders.
 
     Returns (output node, shader node, alpha socket). The alpha socket is the Fac input of a
@@ -179,8 +181,7 @@ def find_upstream(sock: bpy.types.NodeSocket, idname: str, depth: int = 12) -> A
     return None
 
 
-def new_node(tree: bpy.types.NodeTree, idname: str, name: str, label: str,
-             location: tuple[float, float]) -> Any:
+def new_node(tree: bpy.types.NodeTree, idname: str, name: str, label: str, location: tuple[float, float]) -> Any:
     """A new node of type idname (returned as Any: its type depends on idname)."""
     node = tree.nodes.new(idname)
     node.name = name

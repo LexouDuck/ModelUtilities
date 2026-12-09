@@ -27,8 +27,10 @@ class MU_OT_untile_uvs(ImageNodeOperator, bpy.types.Operator):
 
     extension: EnumProperty(
         name="Outside",
-        items=[('CLIP', "Clip", "Transparent black outside the 0-1 square (like Maya's default color)"),
-               ('EXTEND', "Extend", "Stretch the edge pixels outward")],
+        items=[
+            ('CLIP', "Clip", "Transparent black outside the 0-1 square (like Maya's default color)"),
+            ('EXTEND', "Extend", "Stretch the edge pixels outward"),
+        ],
         default='CLIP')
 
     def process(self, node: bpy.types.ShaderNodeTexImage) -> bool:

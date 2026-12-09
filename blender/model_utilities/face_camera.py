@@ -62,15 +62,15 @@ def separate(context: bpy.types.Context, kind: Literal['SELECTED', 'LOOSE']) -> 
 class MU_OT_face_camera(bpy.types.Operator):
     bl_idname = "model_utilities.face_camera"
     bl_label = "Face Camera Always"
-    bl_description = ("Separate the selected faces into billboard objects that always face the scene "
-                      "camera (Track To constraint)")
+    bl_description = ("Separate the selected faces into billboard objects that always face the scene camera (Track To constraint)")
     bl_options = {'REGISTER', 'UNDO'}
 
     group: EnumProperty(
         name="Billboards",
-        items=[('ISLAND', "Per Connected Group",
-                "Each group of connected selected faces becomes one billboard (e.g. a quad made of 2 triangles)"),
-               ('FACE', "Per Face", "Each selected face becomes its own billboard, like the Maya script")],
+        items=[
+            ('ISLAND', "Per Connected Group", "Each group of connected selected faces becomes one billboard (e.g. a quad made of 2 triangles)"),
+            ('FACE', "Per Face", "Each selected face becomes its own billboard, like the Maya script"),
+        ],
         default='ISLAND')
 
     @classmethod

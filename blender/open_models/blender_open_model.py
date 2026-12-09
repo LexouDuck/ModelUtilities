@@ -47,8 +47,8 @@ KNOWN_IMPORTERS = {
 BUNDLED_ADDONS = {".glb": "io_scene_gltf2", ".gltf": "io_scene_gltf2", ".fbx": "io_scene_fbx"}
 
 HELP = {
-    ".dae": "Blender 5.0 removed the built-in Collada (.dae) importer: install a Collada importer "
-            "extension (for example AssetKit: github.com/recp/assetkit-blender), or use Blender 4.5.",
+    ".dae": "Blender 5.0 removed the built-in Collada (.dae) importer: "
+        "install a Collada importer extension (for example AssetKit: github.com/recp/assetkit-blender), or use Blender 4.5.",
 }
 
 

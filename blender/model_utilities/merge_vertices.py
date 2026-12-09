@@ -15,8 +15,13 @@ class MU_OT_merge_vertices(bpy.types.Operator):
     bl_description = "Merge together the vertices of each mesh that are within 0.001 of each other"
     bl_options = {'REGISTER', 'UNDO'}
 
-    distance: FloatProperty(name="Distance", default=0.001, min=0.0, soft_max=0.1, precision=4,
-                            subtype='DISTANCE')
+    distance: FloatProperty(
+        name="Distance",
+        default=0.001,
+        min=0.0,
+        soft_max=0.1,
+        precision=4,
+        subtype='DISTANCE')
 
     def execute(self, context: bpy.types.Context) -> OperatorResult:
         removed, meshes = 0, 0

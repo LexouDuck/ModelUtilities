@@ -30,15 +30,24 @@ Channel = Tuple[Any, KeySamples, KeySamples]          # (label, times, values) o
 T = TypeVar('T')
 
 # formats that store the same kind of data (compared in full with each other)
-FAMILIES: dict[str, str] = {'.obj': 'obj', '.mtl': 'obj', '.dae': 'dae', '.fbx': 'fbx', '.gltf': 'gltf', '.glb': 'gltf'}
+FAMILIES: dict[str, str] = {
+    '.obj': 'obj',
+    '.mtl': 'obj',
+    '.dae': 'dae',
+    '.fbx': 'fbx',
+    '.glb': 'gltf',
+    '.gltf': 'gltf',
+}
 # mesh attributes that mean the same thing in every format
 COMMON_ATTRIBUTES = ('normals', 'uv', 'uv2', 'uv3', 'uv4', 'colors', 'tangents')
 
 FORMATS: dict[str, tuple[str, str]] = {   # extension -> (reader module, reader function)
-    '.obj': ('obj', 'read_obj'), '.mtl': ('obj', 'read_mtl'),
+    '.obj': ('obj', 'read_obj'),
+    '.mtl': ('obj', 'read_mtl'),
     '.dae': ('dae', 'read_dae'),
     '.fbx': ('fbx', 'read_fbx'),
-    '.gltf': ('gltf', 'read_gltf'), '.glb': ('gltf', 'read_gltf'),
+    '.glb': ('gltf', 'read_gltf'),
+    '.gltf': ('gltf', 'read_gltf'),
 }
 
 
@@ -68,8 +77,7 @@ class Model:
         self.materials: dict[str, Material] = {}    # name -> {property: value}
         self.textures: set[str] = set()             # image file names (or descriptions of embedded images)
         self.texture_data: dict[str, TextureData] = {}  # texture -> (content hash, size in bytes, (w, h) or None)
-        self.animations: dict[str, Animation] = {}  # name -> (length in seconds or None, number of animated
-                                                    #   channels, keyframes: {channel: (times, values)} or None)
+        self.animations: dict[str, Animation] = {}  # name -> (length in seconds or None, number of animated channels, keyframes: {channel: (times, values)} or None)
         self.counts: dict[str, int] = {}            # 'cameras': n, 'lights': n...
         self.warnings: list[str] = []               # things the reader couldn't read
 
@@ -228,8 +236,13 @@ def _list(items: Iterable[str], limit: int) -> str:
     return f'\n{indent}' + f'\n{indent}'.join(items[:limit]) + (f'\n{indent}(+{len(items) - limit} more)' if len(items) > limit else '')
 
 
-def _set_diff(label: str, a: Iterable[str], b: Iterable[str], out: list[str],
-              limit: int = 40) -> None:
+def _set_diff(
+    label: str,
+    a: Iterable[str],
+    b: Iterable[str],
+    out: list[str],
+    limit: int = 40,
+) -> None:
     add, rem = sorted(set(b) - set(a)), sorted(set(a) - set(b))
     if add:
         out.append(f'  + {label}: ' + _list(add, limit))
@@ -378,10 +391,20 @@ class _Pairing:
     def renames(self, cross: bool) -> list[Rename]:
         """[(kind, old, new)] of the parts paired despite different names"""
         out: list[Rename] = []
-        names_of: dict[str, Iterable[str]] = {'mesh': self.a.meshes, 'node': self.a.nodes, 'material': self.a.materials,
-                    'texture': sorted(self.a.textures), 'animation': self.a.animations}
-        for kind, mapping in (('mesh', self.meshes), ('node', self.nodes), ('material', self.materials),
-                              ('texture', self.textures), ('animation', self.animations)):
+        names_of: dict[str, Iterable[str]] = {
+            'mesh': self.a.meshes,
+            'node': self.a.nodes,
+            'material': self.a.materials,
+            'texture': sorted(self.a.textures),
+            'animation': self.a.animations,
+        }
+        for kind, mapping in (
+            ('mesh', self.meshes),
+            ('node', self.nodes),
+            ('material', self.materials),
+            ('texture', self.textures),
+            ('animation', self.animations)
+        ):
             for old, new in _in_order(mapping, names_of[kind]):
                 if old == new or (kind == 'texture' and _stem(old) == _stem(new)):
                     continue   # (a texture's label changes when it gets embedded: not a rename)
@@ -587,8 +610,14 @@ def _in_order(mapping: Mapping[str, str], names: Iterable[str]) -> list[tuple[st
     return [(n, mapping[n]) for n in names if n in mapping]
 
 
-def _added_removed(label: str, names_a: Iterable[str], names_b: Iterable[str], mapping: Mapping[str, str],
-                   out: list[str], limit: int = 40) -> None:
+def _added_removed(
+    label: str,
+    names_a: Iterable[str],
+    names_b: Iterable[str],
+    mapping: Mapping[str, str],
+    out: list[str],
+    limit: int = 40,
+) -> None:
     """'+'/'-' lines for the parts that aren't paired"""
     paired_b = set(mapping.values())
     add = sorted(n for n in names_b if n not in paired_b)
@@ -732,14 +761,17 @@ Each report starts with the base file (---) and the file compared with it (+++);
 was added in the latter, '-' what it lacks, '~' what changed (shown as base -> other).
 """
     ap = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('files', nargs='*', help='base file, then the files to compare with it')
-    ap.add_argument('--dirs', nargs=2, metavar=('OLD', 'NEW'), help='compare the files of 2 folders')
-    ap.add_argument('--out', metavar='FILE', help='write the report to FILE (default: print it)')
+    ap.add_argument('files', nargs='*',
+        help='base file, then the files to compare with it')
+    ap.add_argument('--dirs', nargs=2, metavar=('OLD', 'NEW'),
+        help='compare the files of 2 folders')
+    ap.add_argument('--out', metavar='FILE',
+        help='write the report to FILE (default: print it)')
     ap.add_argument('--limit', type=int, default=12, metavar='N',
-                    help='list at most N changed meshes / nodes per comparison (default: 12)')
+        help='list at most N changed meshes / nodes per comparison (default: 12)')
     ap.add_argument('--color', choices=('auto', 'always', 'never'), default='auto',
-                    help="color the lines: '+' added in green, '-' removed in red, '~' changed in yellow "
-                         "(default: auto, when printing to a terminal and NO_COLOR isn't set)")
+        help="color the lines: '+' added in green, '-' removed in red, '~' changed in yellow "
+            "(default: auto, when printing to a terminal and NO_COLOR isn't set)")
     args = ap.parse_args()
     lines: list[str] = []
     pairs: list[tuple[str, str]]

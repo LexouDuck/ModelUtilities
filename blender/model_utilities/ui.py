@@ -71,8 +71,7 @@ def draw_buttons(layout: bpy.types.UILayout, context: bpy.types.Context, compact
     row.operator(MU_OT_no_shade.bl_idname, text="No Shade", icon='LIGHT_SUN')
     row.operator(MU_OT_cel_shade.bl_idname, text="Cel Shade", icon='SHADING_RENDERED')
     col.operator(MU_OT_restore_shading.bl_idname, text="Restore Shading", icon='LOOP_BACK')
-    col.operator(MU_OT_incandesce.bl_idname, text="Incandesce (Solid View)", icon='SHADING_SOLID',
-                 depress=incandesce_on(context))
+    col.operator(MU_OT_incandesce.bl_idname, text="Incandesce (Solid View)", icon='SHADING_SOLID', depress=incandesce_on(context))
 
     col = layout.column(align=True)
     col.label(text="Mesh")

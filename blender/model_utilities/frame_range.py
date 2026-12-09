@@ -196,8 +196,9 @@ def on_load_post(*_args: object) -> None:
 class MU_OT_frame_range_from_action(bpy.types.Operator):
     bl_idname = "model_utilities.frame_range_from_action"
     bl_label = "Frame Range from Action"
-    bl_description = ("Set the frame range (or the preview range, when it's on) to the length of the active "
-                      "object's current action (or its armature's; or else of all the scene's current actions)")
+    bl_description = (
+        "Set the frame range (or the preview range, when it's on) to the length of the active "
+        "object's current action (or its armature's; or else of all the scene's current actions)")
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -221,9 +222,10 @@ class MU_AddonPreferences(bpy.types.AddonPreferences):
 
     auto_frame_range: BoolProperty(
         name="Auto Frame Range from Action",
-        description="When an object's action changes (e.g. picking another one in the Action Editor, or in the "
-                    "glTF Animations panel), or animated objects are imported, set the frame range (or the preview "
-                    "range, when it's on) to the length of that action",
+        description=(
+            "When an object's action changes (e.g. picking another one in the Action Editor, or in the glTF Animations panel), "
+            "or animated objects are imported, set the frame range (or the preview range, when it's on) to the length of that action"
+        ),
         default=True)
 
     def draw(self, context: bpy.types.Context) -> None:
@@ -288,8 +290,10 @@ def unregister() -> None:
     for keymap, item in addon_keymaps:
         keymap.keymap_items.remove(item)
     addon_keymaps.clear()
-    for handlers, func in ((bpy.app.handlers.depsgraph_update_post, on_depsgraph_update),
-                           (bpy.app.handlers.load_post, on_load_post)):
+    for handlers, func in (
+        (bpy.app.handlers.depsgraph_update_post, on_depsgraph_update),
+        (bpy.app.handlers.load_post, on_load_post)
+    ):
         if func in handlers:
             handlers.remove(func)
     if hasattr(bpy.types, "TIME_PT_playback"):
