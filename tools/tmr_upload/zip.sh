@@ -9,6 +9,11 @@
 #   path/to/zip.sh            zip every folder listed in uploads.tsv
 #   path/to/zip.sh ENEMY      only the folders under ENEMY/ (any path prefix works)
 #
+# The first --init asks for the rip's platform, game, ripper and rip tools, written in each
+# readme.txt, and saves them in tmr_rip.txt (edit it to change them, or delete it and run --init
+# again). The readme's "Contents" lists only the kinds of files that the zip contains, and says
+# "with animations" / "with alpha channels" only when its .dae / .gltf / .png files have some.
+#
 # uploads.tsv has one row per model folder, tab-separated, with a header row naming
 # the columns (any order; --init writes category, name, folder):
 #   category    the section on the game's page, e.g. Enemies
@@ -17,8 +22,10 @@
 # Other columns (e.g. notes, used by tmr_upload.py) are ignored here.
 # Lines starting with # are ignored. Rows with an empty name are skipped.
 
-RIPTOOL=CvSotNrip
 TABLE="uploads.tsv"
+RIP_INFO="tmr_rip.txt"
+DEFAULT_RIPPER="Lexou Duck (https://lexouduck.com)"
+DEFAULT_TOOL_URL="https://github.com/LexouDuck"   # + /<tool name>: the default URL of a rip tool
 
 # default section for each top folder (only used to prefill new rows with --init)
 default_category() {
@@ -81,8 +88,164 @@ model_folders() {
     done
 }
 
+# ---------------------------------------------------------------- rip info (tmr_rip.txt)
+
+# ask "question" "default": prints the answer (the default if none is given).
+# In a terminal the default is prefilled, to be edited; otherwise (input piped in) it's read as is.
+ask() {
+    local answer
+    if [ -t 0 ]
+    then
+        read -r -e -p "$1: " -i "$2" answer || exit 1
+    else
+        read -r answer || answer=""
+        answer="${answer:-$2}"
+    fi
+    echo "$answer"
+}
+
+# ask_required "question" "default": like ask, but asks again until there's an answer
+ask_required() {
+    local answer=""
+    while [ -z "$answer" ]
+    do
+        answer="$(ask "$1" "$2")" || exit 1
+        [ -z "$answer" ] && [ ! -t 0 ] && { echo "$1: an answer is needed" >&2; exit 1; }
+    done
+    echo "$answer"
+}
+
+# asks for the rip's details and writes them to $RIP_INFO
+create_rip_info() {
+    echo "The rip's details, for the readme.txt in each zip (saved in $RIP_INFO):"
+    local platform game ripper tools tool url tool_lines=""
+    platform="$(ask_required "Platform (e.g. Sony Playstation)" "")" || exit 1
+    game="$(ask_required "Game" "")" || exit 1
+    ripper="$(ask "Ripped by" "$DEFAULT_RIPPER")" || exit 1
+    tools="$(ask "Rip tool(s), separated by commas" "")" || exit 1
+    IFS=',' read -r -a tool_list <<< "$tools"
+    for tool in "${tool_list[@]}"
+    do
+        tool="$(echo "$tool" | sed 's/^ *//; s/ *$//')"
+        [ -z "$tool" ] && continue
+        url="$(ask "URL of $tool ('-' for none)" "$DEFAULT_TOOL_URL/$tool")" || exit 1
+        [ "$url" = "-" ] && url=""
+        tool_lines+="tool=$tool${url:+ $url}"$'\n'
+    done
+    # (written once everything is answered: Ctrl+C during the questions leaves no file)
+    cat > "$RIP_INFO" <<END
+# The rip's details, for the readme.txt in each zip (written by zip.sh --init; edit freely)
+# tool=<name> <URL>: one line per rip tool, the URL is optional
+platform=$platform
+game=$game
+ripper=$ripper
+${tool_lines%$'\n'}
+END
+    echo "$RIP_INFO written."
+}
+
+# reads $RIP_INFO into PLATFORM, GAME, RIPPER and TOOLS_TEXT ('A (url), B (url)...')
+read_rip_info() {
+    PLATFORM="" GAME="" RIPPER="" TOOLS_TEXT=""
+    local line key value name url
+    while IFS= read -r line || [ -n "$line" ]
+    do
+        line="${line%$'\r'}"
+        case "$line" in '#'*|'') continue ;; esac
+        key="${line%%=*}"
+        value="${line#*=}"
+        case "$key" in
+            platform) PLATFORM="$value" ;;
+            game)     GAME="$value" ;;
+            ripper)   RIPPER="$value" ;;
+            tool)
+                name="$value" url=""
+                if [[ "$value" =~ ^(.*[^[:space:]])[[:space:]]+(https?://[^[:space:]]+)$ ]]
+                then
+                    name="${BASH_REMATCH[1]}" url="${BASH_REMATCH[2]}"
+                fi
+                TOOLS_TEXT+="${TOOLS_TEXT:+, }$name${url:+ ($url)}"
+                ;;
+        esac
+    done < "$RIP_INFO"
+    if [ -z "$PLATFORM" ] || [ -z "$GAME" ]
+    then
+        echo "$RIP_INFO: no platform or game. Fill them in, or delete it and run $0 --init." >&2
+        exit 1
+    fi
+}
+
+# ---------------------------------------------------------------- the readme's contents
+
+# the files of a model folder that go into its zip (the same filters as the zip command below)
+zip_files() {
+    find "$1" -type f \( -name '*.png' -o -name '*.gltf' -o -name '*.bin' -o -name '*.dae' \
+        -o -name '*.obj' -o -name '*.mtl' -o -name '*.txt' \) \
+        ! -name preview.glb ! -name icon-small.png ! -name icon-large.png
+}
+
+# is_animated file: does this .gltf / .dae file contain animations?
+is_animated() {
+    case "$1" in
+        # an "animations" array with at least one animation (whitespace removed, JSON can be indented)
+        *.gltf) tr -d ' \t\r\n' < "$1" | grep -q '"animations":\[{' ;;
+        # animation channels (only animations have them)
+        *.dae)  grep -q '<channel[[:space:]>]' "$1" ;;
+        *)      return 1 ;;
+    esac
+}
+
+# has_alpha file.png: an alpha channel (colour type 4 or 6), or a transparent colour (tRNS chunk)
+has_alpha() {
+    local color_type
+    color_type="$(od -An -tu1 -j25 -N1 "$1" 2>/dev/null | tr -d ' ')"
+    [ "$color_type" = 4 ] || [ "$color_type" = 6 ] || head -c 65536 "$1" | LC_ALL=C grep -qa 'tRNS'
+}
+
+# the readme's "Contents" lines for a model folder: only the kinds of files its zip has
+contents_lines() {
+    local files f obj=0 mtl=0 dae=0 dae_anim=0 gltf=0 gltf_anim=0 bin=0 png=0 png_alpha=0 notes
+    files="$(zip_files "$1")"
+    while IFS= read -r f
+    do
+        case "$f" in
+            *.obj)  obj=1 ;;
+            *.mtl)  mtl=1 ;;
+            *.bin)  bin=1 ;;
+            *.dae)  dae=1;  [ $dae_anim = 0 ] && is_animated "$f" && dae_anim=1 ;;
+            *.gltf) gltf=1; [ $gltf_anim = 0 ] && is_animated "$f" && gltf_anim=1 ;;
+            *.png)  png=1;  [ $png_alpha = 0 ] && has_alpha "$f" && png_alpha=1 ;;
+        esac
+    done <<< "$files"
+    if [ $obj = 1 ]
+    then
+        echo "- .obj model(s)$([ $mtl = 1 ] && echo " (with .mtl material file)")"
+    fi
+    if [ $dae = 1 ]
+    then
+        echo "- .dae COLLADA model(s)$([ $dae_anim = 1 ] && echo " (with animations)")"
+    fi
+    if [ $gltf = 1 ]
+    then
+        notes="$([ $gltf_anim = 1 ] && echo "with animations")"
+        [ $bin = 1 ] && notes+="${notes:+, }with .bin data file"
+        echo "- .gltf glTF model(s)${notes:+ ($notes)}"
+    fi
+    if [ $png = 1 ]
+    then
+        echo "- .png texture files$([ $png_alpha = 1 ] && echo " (with alpha channels)")"
+    fi
+}
+
+# ---------------------------------------------------------------- main
+
 if [ "$1" = "--init" ]
 then
+    if [ ! -f "$RIP_INFO" ]
+    then
+        create_rip_info
+        echo
+    fi
     if [ ! -f "$TABLE" ]
     then
         printf 'category\tname\tfolder\n' >> "$TABLE"
@@ -111,11 +274,13 @@ then
     exit 0
 fi
 
-if [ ! -f "$TABLE" ]
+if [ ! -f "$TABLE" ] || [ ! -f "$RIP_INFO" ]
 then
-    echo "No $TABLE here. Run this from the root folder of the rip, first with --init." >&2
+    echo "No $([ -f "$TABLE" ] && echo "$RIP_INFO" || echo "$TABLE") here." \
+         "Run this from the root folder of the rip, first with --init." >&2
     exit 1
 fi
+read_rip_info
 
 if command -v unix2dos > /dev/null
 then
@@ -147,22 +312,30 @@ do
         continue
     fi
     readme="$folder/readme.txt"
+    contents="$(contents_lines "$folder")"
+    gltf_advice=""
+    if grep -q '^- \.gltf' <<< "$contents"
+    then
+        gltf_advice="
+My recommendation is to always use the .gltf model if you can, because that is the
+format which can best preserve the in-game characteristics of the models.
+You can check out this comparative table of 3D file formats for more details:
+- https://docs.google.com/spreadsheets/d/12_0OZA1LrIFdDWHaeWtOfsvE9q-H147Ck29ZDYuXipI/edit?usp=sharing
+"
+    fi
     cat > "$readme" <<END
 ===== The Model's Resource =====
-Platform : Sony Playstation
-Game     : Castlevania - Symphony of the Night
+Platform : $PLATFORM
+Game     : $GAME
 Category : $category
 Model    : $name
 ================================
 
 Contents:
-- .obj model(s) (with .mtl material file)
-- .dae COLLADA model(s) (with animations)
-- .gltf glTF model(s) (with animations, with .bin data file)
-- .png texture files (with alpha channels)
-
-Ripped by Lexou Duck (https://lexouduck.com)
-Ripped using $RIPTOOL (https://github.com/LexouDuck/$RIPTOOL)
+$contents
+${RIPPER:+
+Ripped by $RIPPER}${TOOLS_TEXT:+
+Ripped using $TOOLS_TEXT}
 
 You may find some issues when you import the models into your 3D software.
 This can be caused by limitations in the model format itself, or by bugs in your software's importer.
@@ -174,12 +347,7 @@ These guides can help you troubleshoot the most common issues.
 I've also created a useful set of scripts/extensions for correcting imported models,
 for both Blender and Maya, which I recommend you check out:
 - https://github.com/LexouDuck/ModelUtilities
-
-My recommendation is to always use the .gltf model if you can, because that is the
-format which can best preserve the in-game characteristics of the models.
-You can check out this comparative table of 3D file formats for more details:
-- https://docs.google.com/spreadsheets/d/12_0OZA1LrIFdDWHaeWtOfsvE9q-H147Ck29ZDYuXipI/edit?usp=sharing
-
+$gltf_advice
 $(date --iso-8601)
 END
     to_crlf "$readme"
