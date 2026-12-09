@@ -40,13 +40,19 @@ and the operator search (F3: "TMR icon").
 import os
 import shutil
 import tempfile
+from collections.abc import Iterator
+from typing import Any, Literal
 
 import bpy
 import numpy as np
 from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, IntProperty, StringProperty
 
+# what an operator's execute() / invoke() returns
+OperatorResult = set[Literal['RUNNING_MODAL', 'CANCELLED', 'FINISHED', 'PASS_THROUGH', 'INTERFACE']]
+Color = tuple[float, ...]   # an sRGB colour, components from 0 to 1
 
-SIZES = {
+
+SIZES: dict[str, tuple[str, str]] = {   # icon size -> (button label, description)
     'SMALL': ('Small', 'Submission icon'),
     'LARGE': ('Large', 'Large preview icon'),
 }
@@ -131,7 +137,7 @@ class TMRICONS_Preferences(bpy.types.AddonPreferences):
         name="Buttons in the 3D Viewport Header", default=True,
         description="Show the Small / Large icon buttons in the 3D Viewport header")
 
-    def draw(self, context):
+    def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
         layout.use_property_split = True
         col = layout.column(heading="Small Icon")
@@ -160,20 +166,21 @@ class TMRICONS_Preferences(bpy.types.AddonPreferences):
         layout.prop(self, "show_header_buttons")
 
 
-def get_prefs(context=None):
+def get_prefs(context: bpy.types.Context | None = None) -> TMRICONS_Preferences | None:
     context = context or bpy.context
     addon = context.preferences.addons.get(__package__)
     return addon.preferences if addon else None
 
 
-def background_of(prefs):
+def background_of(prefs: TMRICONS_Preferences) -> Color | None:
     """The custom background colour (sRGB, 0-1) the icon gets, or None (transparent, or the viewport's)"""
     if prefs.transparent or not prefs.custom_background:
         return None
     return tuple(prefs.background_color)
 
 
-def size_settings(prefs, size):
+def size_settings(prefs: TMRICONS_Preferences, size: str) -> tuple[int, int, str]:
+    """(width, height, file name suffix) of an icon size ('SMALL' / 'LARGE')"""
     if size == 'LARGE':
         return prefs.large_width, prefs.large_height, prefs.large_suffix
     return prefs.small_width, prefs.small_height, prefs.small_suffix
@@ -181,7 +188,9 @@ def size_settings(prefs, size):
 
 # --------------------------------------------------------------------------- output path
 
-def _image_nodes(node_tree, seen):
+def _image_nodes(node_tree: bpy.types.NodeTree | None,
+                 seen: set[bpy.types.NodeTree]) -> Iterator[bpy.types.Image | None]:
+    """The images of the Image Texture nodes of a node tree, including the ones inside node groups."""
     if node_tree is None or node_tree in seen:
         return
     seen.add(node_tree)
@@ -192,17 +201,18 @@ def _image_nodes(node_tree, seen):
             yield from _image_nodes(node.node_tree, seen)
 
 
-def _image_path(image):
+def _image_path(image: bpy.types.Image | None) -> str | None:
+    """The absolute path of an image loaded from a file, or None."""
     if image is None or image.source not in {'FILE', 'SEQUENCE', 'TILED'} or not image.filepath:
         return None
     return os.path.normpath(bpy.path.abspath(image.filepath, library=image.library))
 
 
-def first_texture_path(context):
+def first_texture_path(context: bpy.types.Context) -> str | None:
     """Path of the first image texture used by the scene's models (visible models first)."""
     objects = sorted(context.scene.objects,
                      key=lambda ob: (not ob.visible_get(), ob.type != 'MESH', ob.name))
-    seen = set()
+    seen: set[bpy.types.NodeTree] = set()
     for ob in objects:
         for slot in getattr(ob, "material_slots", ()):
             mat = slot.material
@@ -224,7 +234,7 @@ IMPORTED_FROM = "imported_from"   # the model file the scene was imported from (
 ICON_BASE = "tmr_icon_base"       # icon path chosen in the file browser, without its suffix
 
 
-def imported_model_path(context):
+def imported_model_path(context: bpy.types.Context) -> str | None:
     """The model file the scene was imported from: recorded by blender/open_models when the file was
     opened with a double-click, or else the last File > Import of this session (operator history)."""
     path = context.scene.get(IMPORTED_FROM)
@@ -239,7 +249,7 @@ def imported_model_path(context):
     return None
 
 
-def scene_icon_name(context, model_path=None):
+def scene_icon_name(context: bpy.types.Context, model_path: str | None = None) -> str:
     """The scene's name, usable as a file name. If the scene still has Blender's default name,
     the imported model file's name is used instead."""
     name = context.scene.name
@@ -249,18 +259,18 @@ def scene_icon_name(context, model_path=None):
     return name or "icon"
 
 
-def simple_name(suffix):
+def simple_name(suffix: str) -> str:
     """'_icon-small.png' -> 'icon-small.png'"""
     return suffix.lstrip("_-. ") or suffix
 
 
-def icon_path(context, suffix, name_from='TEXTURE', simple=False):
+def icon_path(context: bpy.types.Context, suffix: str, name_from: str = 'TEXTURE', simple: bool = False) -> str | None:
     """'<model folder><suffix>', next to the model folder, as the Maya scripts did:
     the model folder is the folder of the first texture (or of the .blend file).
     Without either: '<scene name><suffix>', next to the imported model file (or where the user chose
     to save an icon before). None if none of these is known.
     simple: '<simple_name(suffix)>' inside that same folder instead (e.g. '<model folder>/icon-small.png')."""
-    candidates = []
+    candidates: list[str | None] = []
     tex = first_texture_path(context)
     blend = bpy.data.filepath
     if name_from == 'BLEND':
@@ -284,7 +294,7 @@ def icon_path(context, suffix, name_from='TEXTURE', simple=False):
     return None
 
 
-def icon_path_for(context, prefs, size):
+def icon_path_for(context: bpy.types.Context, prefs: TMRICONS_Preferences, size: str) -> str | None:
     """The icon file for a size ('SMALL' / 'LARGE'), following the preferences."""
     suffix = size_settings(prefs, size)[2]
     return icon_path(context, suffix, prefs.name_from, prefs.file_names == 'SIMPLE')
@@ -292,7 +302,8 @@ def icon_path_for(context, prefs, size):
 
 # --------------------------------------------------------------------------- rendering
 
-def find_view3d(context):
+def find_view3d(context: bpy.types.Context) -> tuple[bpy.types.Window | None, bpy.types.Area | None,
+                                                   bpy.types.Region | None]:
     """The 3D Viewport the operator was called from, or the largest one in the window."""
     window = context.window
     area = context.area
@@ -309,10 +320,11 @@ def find_view3d(context):
 class _Saved:
     """Set attributes temporarily, restoring them (in reverse order) afterwards."""
 
-    def __init__(self):
-        self._stack = []
+    def __init__(self) -> None:
+        self._stack: list[tuple[Any, str, Any]] = []   # (owner, attribute, old value)
 
-    def set(self, owner, attr, value):
+    def set(self, owner: Any, attr: str, value: Any) -> None:
+        """Set owner.attr to value, if owner has that attribute and accepts the value."""
         if not hasattr(owner, attr):
             return
         old = getattr(owner, attr)
@@ -324,10 +336,10 @@ class _Saved:
             return
         self._stack.append((owner, attr, old))
 
-    def restore(self):
+    def restore(self) -> None:
         # second pass for values that depend on each other (e.g. a video file format can
         # only be set back once the media type is restored)
-        failed = []
+        failed: list[tuple[Any, str, Any]] = []
         for _ in range(2):
             while self._stack:
                 owner, attr, old = self._stack.pop()
@@ -339,17 +351,17 @@ class _Saved:
         self._stack = []
 
 
-def _srgb_encode(x):
+def _srgb_encode(x: np.ndarray) -> np.ndarray:
     x = np.clip(x, 0.0, 1.0)
     return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1.0 / 2.4) - 0.055)
 
 
-def _srgb_decode(x):
+def _srgb_decode(x: np.ndarray) -> np.ndarray:
     x = np.clip(x, 0.0, 1.0)
     return np.where(x <= 0.04045, x / 12.92, np.power((x + 0.055) / 1.055, 2.4))
 
 
-def glow_to_alpha(pixels):
+def glow_to_alpha(pixels: np.ndarray) -> int:
     """Make additive light over the transparent background visible in a straight-alpha PNG.
 
     pixels: (N, 4) premultiplied linear RGBA. Where the light is brighter than the coverage
@@ -368,7 +380,7 @@ def glow_to_alpha(pixels):
     return int(sel.sum())
 
 
-def fill_background(png, color):
+def fill_background(png: str, color: Color) -> None:
     """Put the 8-bit RGBA PNG over an opaque background of the colour (sRGB, 0-1), and save it as
     RGB. This is done on the PNG's displayed colours (after the colour management: AgX, Filmic...),
     so the background is exactly the chosen colour."""
@@ -393,7 +405,8 @@ def fill_background(png, color):
         bpy.data.images.remove(out)
 
 
-def save_icon_png(scene, src_exr, filepath, transparent=True, keep_glows=True, background=None):
+def save_icon_png(scene: bpy.types.Scene, src_exr: str, filepath: str, transparent: bool = True,
+                  keep_glows: bool = True, background: Color | None = None) -> None:
     """Convert the float render src_exr to an 8-bit PNG with the scene's colour management.
     background: an sRGB colour to put the (transparent) render over, or None.
     Must be called with the scene's output settings already set to PNG."""
@@ -424,7 +437,7 @@ def save_icon_png(scene, src_exr, filepath, transparent=True, keep_glows=True, b
         bpy.data.images.remove(image)
 
 
-def _extent(fit, sensor_fit, x, y):
+def _extent(fit: str, sensor_fit: str, x: float, y: float) -> float:
     """Height (fit 'HEIGHT') or width (fit 'WIDTH') of the view seen by a frame of x * y
     pixels, relative to the sensor size, as Blender computes it (BKE_camera_params_compute_viewplane):
     the sensor spans the width (HORIZONTAL), the height (VERTICAL), or the larger one (AUTO)."""
@@ -434,7 +447,8 @@ def _extent(fit, sensor_fit, x, y):
     return along / (x if sensor_fit == 'HORIZONTAL' else y)
 
 
-def fit_view(saved, scene, space, region, width, height, fit):
+def fit_view(saved: _Saved, scene: bpy.types.Scene, space: bpy.types.SpaceView3D, region: bpy.types.Region,
+             width: int, height: int, fit: str) -> None:
     """Zoom the view (temporarily) so that the icon shows the same height (or width) as the
     viewport. Must be called before the scene resolution is changed."""
     rv3d = region.data
@@ -462,7 +476,7 @@ def fit_view(saved, scene, space, region, width, height, fit):
         saved.set(space, "lens", space.lens * ratio)
 
 
-def disable_antialiasing(saved, context, scene):
+def disable_antialiasing(saved: _Saved, context: bpy.types.Context, scene: bpy.types.Scene) -> None:
     """Temporarily render without anti-aliasing, for every shading mode:
     - Solid / Wireframe (Workbench): viewport renders use the Preferences' viewport anti-aliasing,
       like the viewport itself;
@@ -476,8 +490,9 @@ def disable_antialiasing(saved, context, scene):
     saved.set(scene.eevee, "taa_samples", 1)
 
 
-def render_viewport_png(context, filepath, width, height, transparent=True, keep_glows=True,
-                        fit='HEIGHT', antialiasing='VIEWPORT', background=None):
+def render_viewport_png(context: bpy.types.Context, filepath: str, width: int, height: int,
+                        transparent: bool = True, keep_glows: bool = True, fit: str = 'HEIGHT',
+                        antialiasing: str = 'VIEWPORT', background: Color | None = None) -> str | None:
     """Viewport-render the 3D View at width x height and save a PNG to filepath.
     background: when not transparent, an sRGB colour (0-1) to use instead of the viewport's background.
     Returns None on success, or an error message."""
@@ -572,11 +587,11 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
     filter_glob: StringProperty(default="*.png", options={'HIDDEN', 'SKIP_SAVE'})
 
     @classmethod
-    def poll(cls, context):
+    def poll(cls, context: bpy.types.Context) -> bool:
         return context.window is not None
 
     @classmethod
-    def description(cls, context, properties):
+    def description(cls, context: bpy.types.Context, properties: Any) -> str:
         prefs = get_prefs(context)
         if prefs is None:
             return cls.bl_description
@@ -586,7 +601,7 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
         return (f"Save the current 3D Viewport as a {w}x{h} PNG "
                 f"({SIZES[properties.size][1].lower()}).\nSaves to: {where}")
 
-    def invoke(self, context, event):
+    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> OperatorResult:
         prefs = get_prefs(context)
         if prefs is not None and not self.filepath:
             w, h, suffix = size_settings(prefs, self.size)
@@ -600,7 +615,7 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
                 return {'RUNNING_MODAL'}
         return self.execute(context)
 
-    def execute(self, context):
+    def execute(self, context: bpy.types.Context) -> OperatorResult:
         prefs = get_prefs(context)
         if prefs is None:
             self.report({'ERROR'}, "TMR Icons add-on preferences not found")
@@ -636,7 +651,7 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
 
 # --------------------------------------------------------------------------- UI
 
-def draw_buttons(layout, compact=False):
+def draw_buttons(layout: bpy.types.UILayout, compact: bool = False) -> None:
     row = layout.row(align=True)
     op = row.operator(TMRICONS_OT_render_icon.bl_idname,
                       text="Small" if compact else "Small Icon", icon='RESTRICT_RENDER_OFF')
@@ -646,7 +661,7 @@ def draw_buttons(layout, compact=False):
     op.size = 'LARGE'
 
 
-def draw_header(self, context):
+def draw_header(self: bpy.types.Header, context: bpy.types.Context) -> None:
     prefs = get_prefs(context)
     if prefs is None or not prefs.show_header_buttons:
         return
@@ -654,7 +669,7 @@ def draw_header(self, context):
     draw_buttons(self.layout, compact=True)
 
 
-def draw_view_menu(self, context):
+def draw_view_menu(self: bpy.types.Menu, context: bpy.types.Context) -> None:
     layout = self.layout
     layout.separator()
     op = layout.operator(TMRICONS_OT_render_icon.bl_idname, text="TMR Small Icon",
@@ -670,7 +685,7 @@ class TMRICONS_PT_panel(bpy.types.Panel):
     bl_region_type = 'UI'
     bl_category = "TMR"
 
-    def draw(self, context):
+    def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
         prefs = get_prefs(context)
         col = layout.column()
@@ -715,14 +730,14 @@ classes = (
 )
 
 
-def register():
+def register() -> None:
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.VIEW3D_HT_header.append(draw_header)
     bpy.types.VIEW3D_MT_view.append(draw_view_menu)
 
 
-def unregister():
+def unregister() -> None:
     bpy.types.VIEW3D_MT_view.remove(draw_view_menu)
     bpy.types.VIEW3D_HT_header.remove(draw_header)
     for cls in reversed(classes):
