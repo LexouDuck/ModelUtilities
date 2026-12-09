@@ -17,10 +17,7 @@
 # Other columns (e.g. notes, used by tmr_upload.py) are ignored here.
 # Lines starting with # are ignored. Rows with an empty name are skipped.
 
-platform="Sony Playstation"
-game="Castlevania - Symphony of the Night"
-riptool="CvSotNrip"
-
+RIPTOOL=CvSotNrip
 TABLE="uploads.tsv"
 
 # default section for each top folder (only used to prefill new rows with --init)
@@ -152,8 +149,8 @@ do
     readme="$folder/readme.txt"
     cat > "$readme" <<END
 ===== The Model's Resource =====
-Platform : $platform
-Game     : $game
+Platform : Sony Playstation
+Game     : Castlevania - Symphony of the Night
 Category : $category
 Model    : $name
 ================================
@@ -165,7 +162,7 @@ Contents:
 - .png texture files (with alpha channels)
 
 Ripped by Lexou Duck (https://lexouduck.com)
-Ripped using $riptool (https://github.com/LexouDuck/$riptool)
+Ripped using $RIPTOOL (https://github.com/LexouDuck/$RIPTOOL)
 
 You may find some issues when you import the models into your 3D software.
 This can be caused by limitations in the model format itself, or by bugs in your software's importer.
