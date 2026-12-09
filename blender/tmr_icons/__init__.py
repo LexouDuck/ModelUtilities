@@ -74,41 +74,35 @@ class TMRICONS_Preferences(bpy.types.AddonPreferences):
     transparent: BoolProperty(
         name="Transparent Background", default=True,
         description="Render the background as transparent (as required by The Models Resource). "
-                    "When off, the viewport background (world / theme colour) is kept, or replaced "
-                    "by the Custom Background Color")
+            "When off, the viewport background (world / theme colour) is kept, or replaced by the Custom Background Color")
     custom_background: BoolProperty(
         name="Custom Background Color", default=False,
-        description="When the background isn't transparent: fill it with the Background Color, "
-                    "instead of keeping the viewport's background")
+        description="When the background isn't transparent: fill it with the Background Color, instead of keeping the viewport's background")
     background_color: FloatVectorProperty(
         name="Background Color", subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0,
         default=(1.0, 1.0, 1.0),
-        description="Background colour of the icon, exactly as it will be in the PNG "
-                    "(when Transparent Background is off and Custom Background Color is on)")
+        description="Background colour of the icon, exactly as it will be in the PNG (when Transparent Background is off and Custom Background Color is on)")
     keep_glows: BoolProperty(
         name="Keep Glows", default=True,
-        description="On a transparent (or custom colour) background, keep additive glows that "
-                    "aren't over the model (halos, beams...) by turning their brightness into opacity. "
-                    "Without this they vanish from the PNG, since they add light but have no opacity")
+        description="On a transparent (or custom colour) background, keep additive glows that aren't over the model (halos, beams...) by turning their brightness into opacity. "
+            "Without this they vanish from the PNG, since they add light but have no opacity")
     antialiasing: EnumProperty(
         name="Icon Anti-Aliasing",
         items=[
             ('NONE', "None (Sharp Pixels)",
-             "No anti-aliasing: each pixel is a single sample, so edges and pixel-art textures stay "
-             "sharp. (For Solid / Wireframe: like 'No Anti-Aliasing' in Preferences > Viewport. "
-             "For Material Preview / Rendered with EEVEE: 1 sample)"),
+                "No anti-aliasing: each pixel is a single sample, so edges and pixel-art textures stay sharp. "
+                "(For Solid / Wireframe: like 'No Anti-Aliasing' in Preferences > Viewport. "
+                "For Material Preview / Rendered with EEVEE: 1 sample)"),
             ('VIEWPORT', "Same as Viewport",
-             "Blender's own anti-aliasing for viewport renders: Preferences > Viewport > Anti-Aliasing "
-             "for Solid / Wireframe, but the scene's EEVEE viewport samples (Render Properties > "
-             "Sampling, 16 by default) for Material Preview / Rendered, which smooth small icons a lot"),
+                "Blender's own anti-aliasing for viewport renders: Preferences > Viewport > Anti-Aliasing for Solid / Wireframe, "
+                "but the scene's EEVEE viewport samples (Render Properties > Sampling, 16 by default) for Material Preview / Rendered, which smooths out small icons a lot"),
         ],
         default='NONE')
     name_from: EnumProperty(
         name="Name Icons After",
         items=[
             ('TEXTURE', "Texture Folder",
-             "Folder of the first texture used by the model, like the Maya scripts "
-             "(falls back to the .blend file's folder)"),
+             "Folder of the first texture used by the model, like the Maya scripts (falls back to the .blend file's folder)"),
             ('BLEND', ".blend Folder",
              "Folder of the saved .blend file (falls back to the texture folder)"),
         ],
@@ -117,11 +111,9 @@ class TMRICONS_Preferences(bpy.types.AddonPreferences):
         name="Icon File Names",
         items=[
             ('MODEL', "Named After Model",
-             "'<model folder>_icon-small.png', next to the model folder "
-             "(or '<scene>_icon-small.png', next to an imported model file without texture files)"),
+             "'<model folder>_icon-small.png', next to the model folder (or '<scene>_icon-small.png', next to an imported model file without texture files)"),
             ('SIMPLE', "icon-small.png",
-             "'icon-small.png' / 'icon-large.png' (the suffixes, without their leading '_'), "
-             "inside the model's folder"),
+             "'icon-small.png' / 'icon-large.png' (the suffixes, without their leading '_'), inside the model's folder"),
         ],
         default='MODEL')
     fit: EnumProperty(
