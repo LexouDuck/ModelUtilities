@@ -10,8 +10,9 @@
 #   path/to/zip.sh ENEMY      only the folders under ENEMY/ (any path prefix works)
 #
 # The first --init asks for the rip's platform, game, ripper and rip tools, written in each
-# readme.txt, and saves them in tmr_rip.txt (edit it to change them, or delete it and run --init
-# again). The readme's "Contents" lists only the kinds of files that the zip contains, and says
+# readme.txt, and for the game's page on The Models Resource (for tmr_upload.py), and saves
+# them in tmr_rip.txt (edit it to change them, or delete it and run --init again).
+# The readme's "Contents" lists only the kinds of files that the zip contains, and says
 # "with animations" / "with alpha channels" only when its .dae / .gltf / .png files have some.
 #
 # uploads.tsv has one row per model folder, tab-separated, with a header row naming
@@ -118,9 +119,10 @@ ask_required() {
 # asks for the rip's details and writes them to $RIP_INFO
 create_rip_info() {
     echo "The rip's details, for the readme.txt in each zip (saved in $RIP_INFO):"
-    local platform game ripper tools tool url tool_lines=""
+    local platform game page ripper tools tool url tool_lines=""
     platform="$(ask_required "Platform (e.g. Sony Playstation)" "")" || exit 1
     game="$(ask_required "Game" "")" || exit 1
+    page="$(ask "The game's page on The Models Resource (URL, for tmr_upload.py; empty if none)" "")" || exit 1
     ripper="$(ask "Ripped by" "$DEFAULT_RIPPER")" || exit 1
     tools="$(ask "Rip tool(s), separated by commas" "")" || exit 1
     IFS=',' read -r -a tool_list <<< "$tools"
@@ -140,6 +142,12 @@ platform=$platform
 game=$game
 ripper=$ripper
 ${tool_lines%$'\n'}
+
+# for tmr_upload.py (see its --help): the game's page on The Models Resource
+# (e.g. https://models.spriters-resource.com/playstation/finalfantasy9/), lines
+# section=<uploads.tsv category> -> <existing section on the game's page> when they differ,
+# and game_id=... / cat=... if the upload page doesn't give them
+page=$page
 END
     echo "$RIP_INFO written."
 }

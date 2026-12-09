@@ -16,8 +16,21 @@ sends the same form as the site's "Submit an Asset" page:
     preview-icon    <folder>/icon-large.png   (750x650)
     preview-model   <folder>/preview.glb
     section         the "category" column, matched to the game's existing sections
-                    (case-insensitive, see SECTION_ALIASES); otherwise a new section
+                    (case-insensitive, or as tmr_rip.txt's section lines say); otherwise a
+                    new section
 Optional columns: "notes" (overrides --notes), "credits", "tags" (tag IDs, comma-separated).
+
+The game: tmr_rip.txt (made by zip.sh --init, "key=value" lines) says which one:
+    page=https://models.spriters-resource.com/playstation/finalfantasy9/
+                    the game's page on The Models Resource: uploads go to its "Add Asset" page
+    game_id=4535    the game's and its platform's IDs on the site, sent with each upload.
+    cat=12          Only needed if the upload page doesn't give them (they're read from its form):
+                    then copy them from the "game" and "cat" fields of an upload sent by hand
+                    (browser's network tab, the addasset request's payload).
+    section=Summons -> Eidolon
+                    uploads.tsv category -> name of an existing section on the game's page,
+                    when they differ (one line each; categories that match no existing
+                    section become new sections)
 
 Your login: the script needs your browser's Cookie and User-Agent headers, in a file
 (tmr_auth.txt by default) that you create and keep to yourself. Easiest: open the
@@ -52,11 +65,12 @@ Field = Tuple[str, str]                      # form field: (name, value)
 FileField = Tuple[str, str, str]             # form file: (field name, path, MIME type)
 
 SITE = "https://models.spriters-resource.com"
-FORM_PAGE = SITE + "/addasset/playstation/finalfantasy9/"
 POST_URL = "https://upload-models.spriters-resource.com/process/addasset/"
-FIXED_FIELDS: dict[str, str] = {"source_site": "models", "cat": "12", "game": "4535"}
+SOURCE_SITE = "models"   # the form's "source_site" field
+ID_FIELDS = (("game", "game_id"), ("cat", "cat"))   # form fields with the game's IDs, and their tmr_rip.txt keys
 
 TABLE = "uploads.tsv"
+RIP_INFO = "tmr_rip.txt"
 AUTH = "tmr_auth.txt"
 DONE_LOG = "tmr_uploaded.tsv"
 RESPONSES = "tmr_responses"
@@ -68,12 +82,6 @@ ICONS: tuple[tuple[str, str, tuple[int, int]], ...] = (
 )
 PREVIEW = "preview.glb"
 
-# uploads.tsv category -> name of an existing section on the game's page.
-# Categories not listed (and not matching an existing section by name) become a new section.
-SECTION_ALIASES: dict[str, str] = {
-    "playable characters": "Main Playable Characters",
-    "summons": "Eidolon",
-}
 
 DEFAULT_NOTES = ""
 
@@ -134,6 +142,38 @@ def log_done(path: str, folder: str, status: str, location: str) -> None:
                                       status, location))
 
 
+# ---------------------------------------------------------------- the rip's details
+
+def read_rip_info(path: str) -> tuple[dict[str, str], dict[str, str]]:
+    """tmr_rip.txt's values ({key: value}, the last one of each key), and its section lines
+    ({lowercase category: section name})."""
+    info: dict[str, str] = {}
+    aliases: dict[str, str] = {}
+    with open(path, encoding="utf-8-sig") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key, value = key.strip().lower(), value.strip()
+            if key == "section":
+                category, sep, section = value.partition("->")
+                if sep and category.strip() and section.strip():
+                    aliases[category.strip().lower()] = section.strip()
+            else:
+                info[key] = value
+    return info, aliases
+
+
+def form_page_url(page: str) -> str:
+    """The "Add Asset" page of a game, from the URL of the game's page (or of its Add Asset page)."""
+    m = re.match(r"https?://models\.spriters-resource\.com(/[^?#]*)", page.strip())
+    if not m or m.group(1).strip("/") == "":
+        raise ValueError("not a page of %s: %r" % (SITE, page))
+    path = "/" + m.group(1).strip("/") + "/"
+    return SITE + (path if path.startswith("/addasset/") else "/addasset" + path)
+
+
 # ---------------------------------------------------------------- login
 
 def read_auth(path: str) -> tuple[str, str]:
@@ -190,15 +230,19 @@ def looks_blocked(body: str) -> bool:
     return "<title>Just a moment...</title>" in body or "cf-chl-opt" in body
 
 
-def fetch_form(cookie: str, agent: str, timeout: float = STALL_TIMEOUT) -> tuple[str, Sections]:
-    """The upload page: checks the login, gives the session_key and the existing sections."""
-    code, out, err = run_curl(["-w", "\n%{http_code}", FORM_PAGE], curl_config(cookie, agent, timeout=timeout))
+def fetch_form(form_page: str, cookie: str, agent: str,
+               timeout: float = STALL_TIMEOUT) -> tuple[str, Sections, dict[str, str]]:
+    """The upload page: checks the login, gives the session_key, the existing sections, and the
+    form's hidden fields ({name: value})."""
+    code, out, err = run_curl(["-w", "\n%{http_code}", form_page], curl_config(cookie, agent, timeout=timeout))
     if code:
-        sys.exit("Could not load %s: %s" % (FORM_PAGE, CURL_ERRORS.get(code, err)))
+        sys.exit("Could not load %s: %s" % (form_page, CURL_ERRORS.get(code, err)))
     body, _, status = out.decode("utf-8", "replace").rpartition("\n")
     if looks_blocked(body):
         sys.exit("Cloudflare blocked the request (HTTP %s). Copy fresh headers from the browser "
                  "into %s and try again." % (status, AUTH))
+    if status == "404":
+        sys.exit("%s: page not found. Is the page line of %s right?" % (form_page, RIP_INFO))
     if status != "200":
         sys.exit("Loading the upload page gave HTTP %s." % status)
     m = re.search(r'name="session_key"[^>]*value="([^"]*)"', body) \
@@ -213,7 +257,36 @@ def fetch_form(cookie: str, agent: str, timeout: float = STALL_TIMEOUT) -> tuple
     m = re.search(r'<select name="section".*?</select>', body, re.S)
     for value, label in re.findall(r'<option value="(\d+)"[^>]*>([^<]*)</option>', m.group(0) if m else ""):
         sections[html.unescape(label).strip().lower()] = (value, html.unescape(label).strip())
-    return key, sections
+    return key, sections, hidden_fields(body)
+
+
+def hidden_fields(page: str) -> dict[str, str]:
+    """The hidden fields of the upload form ({name: value}), or of the whole page if it isn't found."""
+    m = re.search(r'<form[^>]*id="addasset".*?</form>', page, re.S)
+    fields: dict[str, str] = {}
+    for tag in re.findall(r"<input\b[^>]*>", m.group(0) if m else page, re.I):
+        attrs = {k.lower(): html.unescape(v1 or v2) for k, v1, v2 in
+                 re.findall(r'([\w-]+)\s*=\s*(?:"([^"]*)"|'"'"'([^'"'"']*)'"'"')', tag)}
+        if attrs.get("type", "").lower() == "hidden" and attrs.get("name"):
+            fields[attrs["name"]] = attrs.get("value", "")
+    return fields
+
+
+def game_ids(hidden: dict[str, str], info: dict[str, str]) -> dict[str, str]:
+    """The form fields identifying the game ({'game': ..., 'cat': ...}): the upload form's hidden
+    fields if it has them, else tmr_rip.txt's values. Exits if one is missing."""
+    ids: dict[str, str] = {}
+    for field, key in ID_FIELDS:
+        value = hidden.get(field) or info.get(key, "")
+        if not value:
+            sys.exit("The upload page doesn't give the game's \"%s\" ID: add a \"%s=...\" line to %s.\n"
+                     "(See --help: it's in the payload of an upload sent by hand, in the browser's "
+                     "network tab.)" % (field, key, RIP_INFO))
+        if info.get(key) and hidden.get(field) and info[key] != hidden[field]:
+            print("  note: %s=%s in %s, but the upload page says %s: using %s"
+                  % (key, info[key], RIP_INFO, hidden[field], hidden[field]))
+        ids[field] = value
+    return ids
 
 
 # ---------------------------------------------------------------- checks
@@ -228,10 +301,10 @@ def png_size(path: str) -> tuple[int, int] | None:
     return width, height
 
 
-def resolve_section(category: str, sections: Sections) -> tuple[str, str, str]:
-    """(section, section-new, label) for a category."""
+def resolve_section(category: str, sections: Sections, aliases: dict[str, str]) -> tuple[str, str, str]:
+    """(section, section-new, label) for a category. aliases: {lowercase category: section name}"""
     key = category.strip().lower()
-    key = SECTION_ALIASES.get(key, key).lower()
+    key = aliases.get(key, key).lower()
     if key in sections:
         value, label = sections[key]
         return value, "", label
@@ -241,6 +314,7 @@ def resolve_section(category: str, sections: Sections) -> tuple[str, str, str]:
 def prepare(
     row: Row,
     sections: Sections,
+    aliases: dict[str, str],
     args: argparse.Namespace,
 ) -> tuple[str, list[Field], list[FileField], str]:
     """The form for one row: (folder, fields, files, section label), or raises ValueError with the
@@ -278,7 +352,7 @@ def prepare(
     else:
         print("  warning: no %s" % PREVIEW)
 
-    section, section_new, label = resolve_section(category, sections)
+    section, section_new, label = resolve_section(category, sections, aliases)
     fields: list[Field] = [("name", name), ("section", section)]
     if section_new:
         fields.append(("section-new", section_new))
@@ -305,6 +379,7 @@ def file_arg(field: str, path: str, mime: str) -> str:
 # ---------------------------------------------------------------- upload
 
 def upload(
+    form_page: str,
     folder: str,
     fields: list[Field],
     files: list[FileField],
@@ -316,11 +391,11 @@ def upload(
     """Sends the form; returns (http status, redirect URL, response body).
     Raises RuntimeError if it couldn't be sent, or no answer came back."""
     args = ["-w", "\n%{http_code}\t%{redirect_url}", POST_URL]
-    for k, v in fields + [("session_key", key)] + list(FIXED_FIELDS.items()):
+    for k, v in fields + [("session_key", key), ("source_site", SOURCE_SITE)]:
         args += ["--form-string", "%s=%s" % (k, v)]
     for field, path, mime in files:
         args += ["-F", file_arg(field, path, mime)]
-    code, out, err = run_curl(args, curl_config(cookie, agent, FORM_PAGE, timeout))
+    code, out, err = run_curl(args, curl_config(cookie, agent, form_page, timeout))
     if code in (6, 7):   # nothing was sent
         raise RuntimeError(CURL_ERRORS[code] + "; nothing was sent")
     if code in CURL_ERRORS:
@@ -352,6 +427,8 @@ def main() -> None:
     ap.add_argument("prefix", nargs="?", default="", help="only folders starting with this path, e.g. ENEMY")
     ap.add_argument("--table", default=TABLE)
     ap.add_argument("--auth", default=AUTH, help="file with your Cookie and User-Agent headers")
+    ap.add_argument("--rip-info", default=RIP_INFO,
+                    help="file with the game's page, IDs and sections (made by zip.sh --init)")
     ap.add_argument("--dry-run", action="store_true", help="check every row and show what would be sent")
     ap.add_argument("--offline", action="store_true",
                     help="with --dry-run: don't load the upload page (all categories shown as new sections)")
@@ -379,13 +456,29 @@ def main() -> None:
     todo = [r for r in rows if r.get("folder", "").strip().strip("/") not in done]
     print("%d row(s), %d already uploaded, %d to go." % (len(rows), len(rows) - len(todo), len(todo)))
 
+    if not os.path.isfile(args.rip_info):
+        sys.exit("No %s here: run zip.sh --init first (it asks for the game's details)." % args.rip_info)
+    info, aliases = read_rip_info(args.rip_info)
+    form_page = ""
+    if info.get("page"):
+        try:
+            form_page = form_page_url(info["page"])
+        except ValueError as e:
+            sys.exit("%s: %s" % (args.rip_info, e))
+    elif not args.offline:
+        sys.exit("%s has no page line: add the URL of the game's page on The Models Resource, e.g.\n"
+                 "page=%s/playstation/finalfantasy9/" % (args.rip_info, SITE))
+
     sections: Sections
+    ids: dict[str, str] = {}
     if args.offline:
         key, sections, cookie, agent = "", {}, "", ""
     else:
         cookie, agent = read_auth(args.auth)
-        key, sections = fetch_form(cookie, agent, args.timeout)
-        print("Logged in. Existing sections: %s" % ", ".join(v[1] for v in sections.values()))
+        key, sections, hidden = fetch_form(form_page, cookie, agent, args.timeout)
+        ids = game_ids(hidden, info)
+        print("Logged in. Uploading to %s (game %s, cat %s)" % (form_page, ids["game"], ids["cat"]))
+        print("Existing sections: %s" % ", ".join(v[1] for v in sections.values()))
 
     sent = failed = skipped = 0
     new_sections: dict[str, int] = {}
@@ -398,7 +491,8 @@ def main() -> None:
             continue
         print("%s  ->  %s" % (folder, row.get("name", "")))
         try:
-            folder, fields, files, label = prepare(row, sections, args)
+            folder, fields, files, label = prepare(row, sections, aliases, args)
+            fields += list(ids.items())
         except ValueError as e:
             print("  skipped: %s" % e)
             skipped += 1
@@ -412,7 +506,7 @@ def main() -> None:
         if sent:
             time.sleep(args.delay)
         try:
-            status, location, body = upload(folder, fields, files, key, cookie, agent, args.timeout)
+            status, location, body = upload(form_page, folder, fields, files, key, cookie, agent, args.timeout)
         except RuntimeError as e:
             print("  FAILED: %s" % e)
             failed += 1
