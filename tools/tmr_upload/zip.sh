@@ -364,7 +364,7 @@ END
     rm -f "$parent/$model.zip"
     ( cd "$parent" && zip -q -r "$model.zip" "$model/" \
         -i \*.png \*.gltf \*.bin \*.dae \*.obj \*.mtl \*.txt \
-        -x \*/preview.glb \*/icon-small.png \*/icon-large.png )
+        -x \*.blend \*/preview.glb \*/icon-small.png \*/icon-large.png )
     echo "$parent/$model.zip"
     zipped=$((zipped + 1))
 done < <(table_rows)
