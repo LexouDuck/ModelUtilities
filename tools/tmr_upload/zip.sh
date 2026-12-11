@@ -11,7 +11,8 @@
 #
 # The first --init asks for the rip's platform, game, ripper and rip tools, written in each
 # readme.txt, and for the game's page on The Models Resource (for tmr_upload.py), and saves
-# them in tmr_rip.txt (edit it to change them, or delete it and run --init again).
+# them in tmr_rip.txt (edit it to change them, or delete it and run --init again). Its note=
+# lines, if any, add a paragraph of your own to each readme.
 # The readme's "Contents" lists only the kinds of files that the zip contains, and says
 # "with animations" / "with alpha channels" only when its .dae / .gltf / .png files have some.
 #
@@ -148,13 +149,19 @@ ${tool_lines%$'\n'}
 # section=<uploads.tsv category> -> <existing section on the game's page> when they differ,
 # and game_id=... / cat=... if the upload page doesn't give them
 page=$page
+
+# note=...: a paragraph of your own, added near the end of each readme: one note= line per
+# line of text (an empty "note=" line makes a blank line), e.g.
+#   note=This game makes heavy use of texture animations, which .gltf can't quite do: ...
 END
     echo "$RIP_INFO written."
 }
 
-# reads $RIP_INFO into PLATFORM, GAME, RIPPER and TOOLS_TEXT ('A (url), B (url)...')
+# reads $RIP_INFO into PLATFORM, GAME, RIPPER, TOOLS_TEXT ('A (url), B (url)...') and NOTE (the
+# note= lines, one line of text each)
 read_rip_info() {
-    PLATFORM="" GAME="" RIPPER="" TOOLS_TEXT=""
+    PLATFORM="" GAME="" RIPPER="" TOOLS_TEXT="" NOTE=""
+    local note_lines=0
     local line key value name url
     while IFS= read -r line || [ -n "$line" ]
     do
@@ -174,8 +181,16 @@ read_rip_info() {
                 fi
                 TOOLS_TEXT+="${TOOLS_TEXT:+, }$name${url:+ ($url)}"
                 ;;
+            note)
+                [ $note_lines -gt 0 ] && NOTE+=$'\n'
+                NOTE+="$value"
+                note_lines=$((note_lines + 1))
+                ;;
         esac
     done < "$RIP_INFO"
+    # (no blank lines around the paragraph: the readme puts its own)
+    while [[ "$NOTE" == *$'\n' ]]; do NOTE="${NOTE%$'\n'}"; done
+    while [[ "$NOTE" == $'\n'* ]]; do NOTE="${NOTE#$'\n'}"; done
     if [ -z "$PLATFORM" ] || [ -z "$GAME" ]
     then
         echo "$RIP_INFO: no platform or game. Fill them in, or delete it and run $0 --init." >&2
@@ -355,7 +370,9 @@ These guides can help you troubleshoot the most common issues.
 I've also created a useful set of scripts/extensions for correcting imported models,
 for both Blender and Maya, which I recommend you check out:
 - https://github.com/LexouDuck/ModelUtilities
-$gltf_advice
+$gltf_advice${NOTE:+
+$NOTE
+}
 $(date --iso-8601)
 END
     to_crlf "$readme"
