@@ -9,9 +9,18 @@ pairs.tsv: two tab-separated columns, one pair per line:
     ENEMY/Goblin/Goblin.gltf	finalfantasy9/Enemies/Goblin/goblin.gltf
     ENEMY/Bat/Bat.dae	finalfantasy9/Enemies/Bat/bat.dae
 The first column is the base of the comparison (modeldiff's first file): the report says how the
-second one differs from it. Paths are relative to the table's folder. Two folders are compared
-file by file, like modeldiff --dirs does. Empty lines, lines starting with #, and columns after
-the second are ignored; a first line that names no existing files is taken as a header.
+second one differs from it. Paths are relative to the table's folder. Empty lines, lines starting
+with #, and columns after the second are ignored; a first line that names no existing files is
+taken as a header.
+
+Two folders (e.g. a model folder of your rip, and the same model downloaded by tmr_download.py):
+  - each model format (.obj, .dae, .gltf/.glb, .fbx) is compared with the same format in the other
+    folder, by modeldiff; formats that one folder has and the other doesn't are listed;
+  - textures (.png, .tga, .dds...) that one has and the other doesn't are listed, and those that
+    both have (by file name) but that differ;
+  - so are all the other files that one has and the other doesn't (.smd, .rda, .txt...).
+The files that are never uploaded (preview.glb, icon-small.png, icon-large.png, readme.txt, .blend,
+.zip, diff_summary.txt) are left out. Subfolders are included: files are matched by name.
 
 Each folder of a first-column model gets a diff_summary.txt with the reports of its pairs (several
 pairs with models in the same folder share it). They are rewritten each time.
@@ -21,14 +30,26 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import os
 import subprocess
 import sys
-from typing import List, NamedTuple
+from difflib import SequenceMatcher
+from typing import Callable, Dict, List, NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODELDIFF = os.path.join(HERE, os.pardir, "modeldiff", "modeldiff.py")
 SUMMARY = "diff_summary.txt"
+
+# model formats compared in folders: (name, extensions); .mtl / .bin files go with their model
+MODEL_FORMATS = (("OBJ", (".obj",)), ("COLLADA", (".dae",)), ("glTF", (".gltf", ".glb")), ("FBX", (".fbx",)))
+COMPANIONS = (".mtl", ".bin")
+TEXTURES = (".png", ".tga", ".dds", ".bmp", ".jpg", ".jpeg", ".gif", ".tif", ".tiff", ".webp")
+# files that are never uploaded (zip.sh leaves them out, or uploads them separately)
+IGNORED_NAMES = {"preview.glb", "icon-small.png", "icon-large.png", "readme.txt"}
+IGNORED_EXTS = (".blend", ".blend1", ".zip")
+
+Files = Dict[str, str]   # lowercase file name -> path relative to the folder
 
 
 class Pair(NamedTuple):
@@ -67,8 +88,8 @@ def summary_folder(pair: Pair) -> str:
     return pair.base if os.path.isdir(pair.base) else os.path.dirname(pair.base)
 
 
-def compare(pair: Pair, folder: str, extra: List[str]) -> str:
-    """modeldiff's report for a pair, with the paths relative to the summary's folder."""
+def compare(pair: Pair, folder: str, extra: List[str], summary_name: str = SUMMARY) -> str:
+    """The report for a pair (modeldiff's, for 2 models), with the paths relative to the summary's folder."""
     for p in (pair.base, pair.other):
         if not os.path.exists(p):
             return "--- %s\n+++ %s\n  ! not found: %s" % (
@@ -76,8 +97,14 @@ def compare(pair: Pair, folder: str, extra: List[str]) -> str:
     base, other = os.path.relpath(pair.base, folder), os.path.relpath(pair.other, folder)
     if os.path.isdir(pair.base) != os.path.isdir(pair.other):
         return "--- %s\n+++ %s\n  ! can't compare a folder with a file" % (base, other)
-    args = ["--dirs", base, other] if os.path.isdir(pair.base) else [base, other]
-    proc = subprocess.run([sys.executable, MODELDIFF, "--color", "never"] + extra + args, cwd=folder,
+    if os.path.isdir(pair.base):
+        return compare_folders(pair, folder, extra, summary_name)
+    return compare_files(base, other, folder, extra)
+
+
+def compare_files(base: str, other: str, folder: str, extra: List[str]) -> str:
+    """modeldiff's report for 2 model files (paths relative to folder, where it runs)."""
+    proc = subprocess.run([sys.executable, MODELDIFF, "--color", "never"] + extra + [base, other], cwd=folder,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     out = proc.stdout.decode("utf-8", errors="replace").rstrip()
     if proc.returncode:
@@ -87,7 +114,131 @@ def compare(pair: Pair, folder: str, extra: List[str]) -> str:
 
 
 # report lines that aren't differences
-SAME = ("geometry: identical", "geometry: same", "no difference found")
+SAME = ("geometry: identical", "geometry: same", "no difference found", "textures:", "same files")
+
+
+def list_files(folder: str, summary_name: str) -> Files:
+    """The files of a folder and its subfolders that count: {lowercase name: path in the folder}."""
+    files: Files = {}
+    for d, dirs, names in os.walk(folder):
+        dirs[:] = sorted(x for x in dirs if not x.startswith("."))
+        for name in sorted(names):
+            low = name.lower()
+            if (low in IGNORED_NAMES or low == summary_name.lower() or low.endswith(IGNORED_EXTS)
+                    or name.startswith(".")):
+                continue
+            files.setdefault(low, os.path.relpath(os.path.join(d, name), folder))
+    return files
+
+
+def pair_names(names_a: list[str], names_b: list[str]) -> tuple[list[tuple[str, str]], list[str], list[str]]:
+    """Pair two lists of file names: same name, else same name without the extension, else the only
+    one of each, else the most similar names. Returns (pairs, names_a left, names_b left)."""
+    a, b = list(names_a), list(names_b)
+    pairs: list[tuple[str, str]] = []
+    keys: list[Callable[[str], str]] = [lambda n: n, lambda n: os.path.splitext(n)[0]]
+    for key in keys:
+        for x in list(a):
+            y = next((y for y in b if key(y) == key(x)), None)
+            if y is not None:
+                pairs.append((x, y))
+                a.remove(x)
+                b.remove(y)
+    if len(a) == 1 and len(b) == 1:
+        pairs.append((a.pop(), b.pop()))
+    scored = sorted(((SequenceMatcher(None, os.path.splitext(x)[0], os.path.splitext(y)[0]).ratio(), x, y)
+                     for x in a for y in b), reverse=True)
+    for ratio, x, y in scored:
+        if ratio >= 0.5 and x in a and y in b:
+            pairs.append((x, y))
+            a.remove(x)
+            b.remove(y)
+    return pairs, a, b
+
+
+def file_note(path: str) -> str:
+    """A file's size (and an image's dimensions), for the report."""
+    size = os.path.getsize(path)
+    text = "%d KB" % round(size / 1000) if size >= 1000 else "%d bytes" % size
+    dims = image_size(path)
+    return "%dx%d, %s" % (dims[0], dims[1], text) if dims else text
+
+
+def image_size(path: str) -> tuple[int, int] | None:
+    """An image's (width, height), with modeldiff's reader (PNG, BMP, GIF, DDS, JPEG, TGA)."""
+    sys.path.insert(0, os.path.join(HERE, os.pardir, "modeldiff"))
+    try:
+        from modeldiff_lib import image_size as read_size
+    except ImportError:
+        return None
+    finally:
+        sys.path.pop(0)
+    with open(path, "rb") as f:
+        size: tuple[int, int] | None = read_size(f.read(), path)
+    return size
+
+
+def md5(path: str) -> str:
+    with open(path, "rb") as f:
+        return hashlib.md5(f.read()).hexdigest()
+
+
+def _names(names: list[str], files: Files) -> str:
+    """Names for a report line: the files' paths in their folder."""
+    return "\n      " + "\n      ".join(files[n] for n in sorted(names))
+
+
+def compare_folders(pair: Pair, folder: str, extra: List[str], summary_name: str) -> str:
+    """The report for 2 folders: their files, then modeldiff's report for each model format."""
+    base, other = os.path.relpath(pair.base, folder), os.path.relpath(pair.other, folder)
+    files_a, files_b = list_files(pair.base, summary_name), list_files(pair.other, summary_name)
+    out = ["--- %s%s" % (base, os.sep), "+++ %s%s" % (other, os.sep)]
+    models: list[tuple[str, str]] = []
+    # models, by format
+    for fmt, exts in MODEL_FORMATS:
+        a = [n for n in files_a if n.endswith(exts)]
+        b = [n for n in files_b if n.endswith(exts)]
+        pairs, only_a, only_b = pair_names(a, b)
+        models += [(os.path.normpath(os.path.join(base, files_a[x])), os.path.normpath(os.path.join(other, files_b[y])))
+                   for x, y in pairs]
+        if only_b:
+            out.append("  + %s model%s:%s" % (fmt, "s" if len(only_b) > 1 else "", _names(only_b, files_b)))
+        if only_a:
+            out.append("  - %s model%s:%s" % (fmt, "s" if len(only_a) > 1 else "", _names(only_a, files_a)))
+    # textures
+    tex_a = {n for n in files_a if n.endswith(TEXTURES)}
+    tex_b = {n for n in files_b if n.endswith(TEXTURES)}
+    if tex_b - tex_a:
+        out.append("  + textures:" + _names(sorted(tex_b - tex_a), files_b))
+    if tex_a - tex_b:
+        out.append("  - textures:" + _names(sorted(tex_a - tex_b), files_a))
+    same = 0
+    for n in sorted(tex_a & tex_b):
+        path_a, path_b = os.path.join(pair.base, files_a[n]), os.path.join(pair.other, files_b[n])
+        if md5(path_a) == md5(path_b):
+            same += 1
+        else:
+            out.append("  ~ texture \"%s\": %s -> %s" % (files_a[n], file_note(path_a), file_note(path_b)))
+    if same:
+        out.append("  textures: %d the same" % same)
+    # the other files
+    def others(files: Files) -> set[str]:
+        return {n for n in files if not n.endswith(TEXTURES + COMPANIONS)
+                and not any(n.endswith(exts) for _f, exts in MODEL_FORMATS)}
+    others_a, others_b = others(files_a), others(files_b)
+    if others_b - others_a:
+        out.append("  + other files:" + _names(sorted(others_b - others_a), files_b))
+    if others_a - others_b:
+        out.append("  - other files:" + _names(sorted(others_a - others_b), files_a))
+    if len(out) == 2:
+        out.append("  same files")
+    # each model format's comparison
+    for model_a, model_b in models:
+        out.append("\n" + compare_files(model_a, model_b, folder, extra))
+    if not models and not any(n.endswith(exts) for n in list(files_a) + list(files_b)
+                              for _f, exts in MODEL_FORMATS):
+        out.append("  ! no models in either folder")
+    return "\n".join(out)
 
 
 def count_changes(report: str) -> tuple[int, int]:
@@ -126,7 +277,7 @@ def main() -> None:
     total_problems = 0
     for i, pair in enumerate(pairs, 1):
         folder = summary_folder(pair)
-        report = compare(pair, folder, extra)
+        report = compare(pair, folder, extra, args.name)
         reports.setdefault(folder, []).append(report)
         changes, problems_found = count_changes(report)
         total_problems += problems_found
