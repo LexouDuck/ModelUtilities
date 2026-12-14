@@ -6,6 +6,7 @@ The opposite of tmr_upload.py:
     python3 path/to/tmr_download.py URL --dry-run           list the assets, download nothing
     python3 path/to/tmr_download.py URL --section Enemies   only some sections (repeatable)
     python3 path/to/tmr_download.py URL --no-extract        keep the zips as they are
+    python3 path/to/tmr_download.py --unzip-only FOLDER     only unzip the zips already in FOLDER
     python3 path/to/tmr_download.py                         the game of tmr_rip.txt's page line
 
 Each asset is saved as <out>/<section>/<asset name>.<ext> (by default <out> is a folder named
@@ -325,13 +326,40 @@ def free_path(path: str, is_file: bool = True) -> str:
     return candidate
 
 
+def zip_paths(z: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    """A zip's entries, without macOS's __MACOSX/ metadata."""
+    return [m for m in z.infolist() if not m.filename.replace("\\", "/").startswith("__MACOSX/")]
+
+
+def extracted_to(zip_path: str) -> str | None:
+    """Where the zip was already unzipped (as extract() does), if all its files are there; else None."""
+    parent = os.path.dirname(zip_path) or "."
+    with zipfile.ZipFile(zip_path) as z:
+        files = [m.filename.replace("\\", "/").lstrip("/") for m in zip_paths(z) if not m.is_dir()]
+    if not files:
+        return None
+    tops = {p.split("/")[0] for p in files}
+    # (as is, else in the folder named like the zip, or "name (2)"... if that name was taken)
+    stem = os.path.splitext(zip_path)[0]
+    candidates = [parent] if len(tops) == 1 and all("/" in p for p in files) else []
+    candidates.append(stem)
+    n = 2
+    while os.path.isdir("%s (%d)" % (stem, n)):
+        candidates.append("%s (%d)" % (stem, n))
+        n += 1
+    for root in candidates:
+        if all(os.path.isfile(os.path.join(root, p)) for p in files):
+            return os.path.join(root, *tops) if root == parent else root
+    return None
+
+
 def extract(zip_path: str) -> str:
     """Unzip next to the zip: as is if everything in it is in one top-level folder (and there's no
     folder of that name yet), else into a new folder named like the zip. Returns the folder with the
     files. Skips macOS's __MACOSX/ metadata; refuses paths that would leave the folder."""
     parent = os.path.dirname(zip_path) or "."
     with zipfile.ZipFile(zip_path) as z:
-        members = [m for m in z.infolist() if not m.filename.replace("\\", "/").startswith("__MACOSX/")]
+        members = zip_paths(z)
         paths = [m.filename.replace("\\", "/").lstrip("/") for m in members]
         tops = {p.split("/")[0] for p in paths}
         if len(tops) == 1 and all("/" in p for p in paths) and not os.path.exists(os.path.join(parent, *tops)):
@@ -428,6 +456,31 @@ def game_url_of(page: str) -> str:
     return "%s://%s/%s/" % (u.scheme, u.netloc, "/".join(parts[:2]))
 
 
+def unzip_all(folder: str) -> None:
+    """Unzip the zips in folder (and its subfolders) that aren't unzipped yet."""
+    if not os.path.isdir(folder):
+        sys.exit("No such folder: %s" % folder)
+    # (by name without the extension: "Abadon" before "Abadon (2)", as they were downloaded)
+    zips = sorted((os.path.join(d, f) for d, _dirs, files in os.walk(folder) for f in files
+                   if f.lower().endswith(".zip")),
+                  key=lambda p: (os.path.dirname(p), os.path.splitext(os.path.basename(p))[0].lower()))
+    done = skipped = failed = 0
+    for path in zips:
+        try:
+            already = extracted_to(path)
+            if already:
+                skipped += 1
+                continue
+            print("%s -> %s/" % (path, extract(path)))
+            done += 1
+        except (OSError, ValueError, zipfile.BadZipFile) as e:
+            print("%s: FAILED: %s" % (path, e))
+            failed += 1
+    print("\n%d zip(s) unzipped, %d already unzipped, %d failed." % (done, skipped, failed))
+    if failed:
+        sys.exit(1)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("page", nargs="?",
@@ -445,6 +498,9 @@ def main() -> None:
     ap.add_argument("--no-extract", dest="extract", action="store_false",
         help="keep the zips as they are (by default, each is also unzipped next to it: as is if it holds "
              "one folder, else into a folder named like the zip)")
+    ap.add_argument("--unzip-only", metavar="FOLDER",
+        help="download nothing: unzip the zips in FOLDER (and its subfolders) that aren't unzipped yet, "
+             "as the downloads are")
     ap.add_argument("--original-names", action="store_true",
         help="save each file under the name the site gives it, instead of the asset's name")
     ap.add_argument("--auth", default=AUTH,
@@ -456,6 +512,10 @@ def main() -> None:
     ap.add_argument("--debug", action="store_true",
         help="save the pages loaded, in <out>/%s/" % DEBUG_DIR)
     args = ap.parse_args()
+
+    if args.unzip_only:
+        unzip_all(args.unzip_only)
+        return
 
     page = args.page
     if not page:
