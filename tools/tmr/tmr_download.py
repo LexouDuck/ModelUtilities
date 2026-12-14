@@ -5,11 +5,15 @@ The opposite of tmr_upload.py:
     python3 path/to/tmr_download.py https://models.spriters-resource.com/playstation/finalfantasy9/
     python3 path/to/tmr_download.py URL --dry-run           list the assets, download nothing
     python3 path/to/tmr_download.py URL --section Enemies   only some sections (repeatable)
-    python3 path/to/tmr_download.py URL --extract           also unzip each zip next to it
+    python3 path/to/tmr_download.py URL --no-extract        keep the zips as they are
     python3 path/to/tmr_download.py                         the game of tmr_rip.txt's page line
 
 Each asset is saved as <out>/<section>/<asset name>.<ext> (by default <out> is a folder named
-after the game's page, e.g. finalfantasy9/). Downloads are recorded in <out>/tmr_downloaded.tsv
+after the game's page, e.g. finalfantasy9/), named after the asset page's Name, without the game's
+name that the site may add at the end ("Abadon", not "Abadon - Final Fantasy VIII"); with
+--original-names, under the name the site gives the file. Two assets with the same name in a
+section: "Abadon (2).zip". Each zip is also unzipped next to it: as is if it holds one folder,
+else into a folder named like the zip. Downloads are recorded in <out>/tmr_downloaded.tsv
 and skipped on the next run, so an interrupted batch can be resumed by running the script again,
 and running it again later only gets the assets added since.
 
@@ -39,7 +43,8 @@ import tempfile
 import time
 import zipfile
 from html.parser import HTMLParser
-from typing import Callable, Dict, List, NamedTuple
+from collections import Counter
+from typing import Callable, Dict, List, NamedTuple, Tuple
 from urllib.parse import unquote, urljoin, urlparse
 
 from tmr_upload import (AUTH, CURL_ERRORS, RIP_INFO, STALL_TIMEOUT, curl_config, looks_blocked,
@@ -71,6 +76,7 @@ class Asset(NamedTuple):
 class Link(NamedTuple):
     href: str                   # absolute URL
     text: str                   # visible text, without icons
+    pieces: Tuple[str, ...]     # its pieces of text, and images' alt texts, in order
     icon: str                   # icon text (Material icon names) inside the link
     attrs: Dict[str, str]       # the <a> tag's attributes
     section: str                # the section (header) it comes after
@@ -146,8 +152,8 @@ class _PageParser(HTMLParser):
         assert self._link is not None
         href = self._link.get("href", "")
         if href and not href.startswith(("#", "javascript:", "mailto:")):
-            self.links.append(Link(urljoin(self.base_url, html.unescape(href)),
-                                   " ".join(" ".join(self._link_text).split()),
+            pieces = tuple(" ".join(t.split()) for t in self._link_text if t.strip())
+            self.links.append(Link(urljoin(self.base_url, html.unescape(href)), " ".join(pieces), pieces,
                                    " ".join(self._link_icon).strip(), self._link, self.section))
         self._link = None
 
@@ -180,23 +186,55 @@ def parse_page(page: str, url: str) -> _PageParser:
     return p
 
 
-def game_assets(page: str, game_url: str) -> list[Asset]:
-    """The assets linked from a game page, in page order (each once)."""
+def game_suffixes(names: list[str], title: str) -> set[str]:
+    """The game's name, as asset names may end with it ("Abadon - Final Fantasy VIII"): the part after
+    " - " that most names share (if most do), and the page title's first part."""
+    suffixes = {title.split(" - ")[0].strip()} - {""}
+    ends = Counter(n.rsplit(" - ", 1)[1].strip() for n in names if " - " in n)
+    if ends:
+        end, count = ends.most_common(1)[0]
+        if count >= max(2, len(names) // 3):
+            suffixes.add(end)
+    return suffixes
+
+
+def clean_name(pieces: tuple[str, ...] | list[str], suffixes: set[str]) -> str:
+    """An asset's name from the pieces of text of its link (or its page): without the icons, without
+    the game name at the end, and each piece once ("Abadon" + "Abadon - Final Fantasy VIII" -> "Abadon")."""
+    out: list[str] = []
+    for piece in pieces:
+        piece = " ".join(w for w in piece.split() if w not in ICON_WORDS)
+        for suffix in suffixes:
+            if piece.lower().endswith(" - " + suffix.lower()):
+                piece = piece[:-len(suffix) - 3].rstrip()
+        if piece and piece.lower() not in (p.lower() for p in out):
+            out.append(piece)
+    name = " ".join(out)
+    doubled = re.fullmatch(r"(?i)(.+) \1", name)   # (the same name twice in one piece of text)
+    return doubled.group(1) if doubled else name
+
+
+def game_assets(page: str, game_url: str) -> tuple[list[Asset], set[str]]:
+    """The assets linked from a game page, in page order (each once), and the game's name(s) found at
+    the end of their names (see game_suffixes)."""
     game_path = urlparse(game_url).path.rstrip("/") + "/"
-    found: dict[str, Asset] = {}
-    for link in parse_page(page, game_url).links:
+    parsed = parse_page(page, game_url)
+    links = []
+    for link in parsed.links:
         u = urlparse(link.href)
         m = ASSET_LINK.search(u.path)
-        if not m or not u.path.startswith(game_path):
-            continue
-        asset_id = m.group(1)
-        name = " ".join(w for w in link.text.split() if w not in ICON_WORDS)
+        if m and u.path.startswith(game_path):
+            links.append((m.group(1), u._replace(query="", fragment="").geturl(), link))
+    suffixes = game_suffixes([p for _i, _u, link in links for p in link.pieces], parsed.title)
+    found: dict[str, Asset] = {}
+    for asset_id, url, link in links:
+        name = clean_name(link.pieces, suffixes)
         old = found.get(asset_id)
         if old is None:
-            found[asset_id] = Asset(asset_id, u._replace(query="", fragment="").geturl(), name, link.section)
+            found[asset_id] = Asset(asset_id, url, name, link.section)
         elif not old.name and name:   # (an image link first, then the name's link)
             found[asset_id] = old._replace(name=name)
-    return list(found.values())
+    return list(found.values()), suffixes
 
 
 def asset_info(page: str, url: str) -> tuple[Info, str | None]:
@@ -258,10 +296,15 @@ def log_done(path: str, asset: Asset, file: str, url: str) -> None:
                            datetime.datetime.now().isoformat(timespec="seconds")]) + "\n")
 
 
+def server_names(headers: str, url: str) -> list[str]:
+    """The names the server gives the downloaded file (Content-Disposition), then the URL's, last first."""
+    names: list[str] = re.findall(r'(?im)^content-disposition:.*?filename\*?=(?:UTF-8\'\')?"?([^";\r\n]+)', headers)
+    return [unquote(n).strip() for n in names[::-1]] + [os.path.basename(unquote(urlparse(url).path))]
+
+
 def file_extension(headers: str, url: str, head: bytes) -> str:
     """The downloaded file's extension: from the server's file name, the URL, or the content."""
-    names: list[str] = re.findall(r'(?im)^content-disposition:.*?filename\*?=(?:UTF-8\'\')?"?([^";\r\n]+)', headers)
-    for name in names[::-1] + [unquote(urlparse(url).path)]:
+    for name in server_names(headers, url):
         ext = os.path.splitext(name.strip())[1].lower()
         if re.fullmatch(r"\.[a-z0-9]{1,5}", ext):
             return ext
@@ -272,17 +315,36 @@ def file_extension(headers: str, url: str, head: bytes) -> str:
     return ".bin"
 
 
+def free_path(path: str, is_file: bool = True) -> str:
+    """path, or "path (2)", "path (3)"... if it already exists (for a file: "name (2).ext")."""
+    stem, ext = os.path.splitext(path) if is_file else (path, "")
+    n, candidate = 2, path
+    while os.path.exists(candidate):
+        candidate = "%s (%d)%s" % (stem, n, ext)
+        n += 1
+    return candidate
+
+
 def extract(zip_path: str) -> str:
-    """Unzip into a folder named like the zip; returns that folder. Refuses paths leaving it."""
-    folder = os.path.splitext(zip_path)[0]
-    root = os.path.realpath(folder)
+    """Unzip next to the zip: as is if everything in it is in one top-level folder (and there's no
+    folder of that name yet), else into a new folder named like the zip. Returns the folder with the
+    files. Skips macOS's __MACOSX/ metadata; refuses paths that would leave the folder."""
+    parent = os.path.dirname(zip_path) or "."
     with zipfile.ZipFile(zip_path) as z:
-        for member in z.namelist():
-            target = os.path.realpath(os.path.join(folder, member))
-            if target != root and not target.startswith(root + os.sep):
-                raise ValueError("unsafe path in the zip: %s" % member)
-        z.extractall(folder)
-    return folder
+        members = [m for m in z.infolist() if not m.filename.replace("\\", "/").startswith("__MACOSX/")]
+        paths = [m.filename.replace("\\", "/").lstrip("/") for m in members]
+        tops = {p.split("/")[0] for p in paths}
+        if len(tops) == 1 and all("/" in p for p in paths) and not os.path.exists(os.path.join(parent, *tops)):
+            root, result = parent, os.path.join(parent, *tops)
+        else:
+            root = result = free_path(os.path.splitext(zip_path)[0], is_file=False)
+        real_root = os.path.realpath(root)
+        for p in paths:
+            target = os.path.realpath(os.path.join(root, p))
+            if target != real_root and not target.startswith(real_root + os.sep):
+                raise ValueError("unsafe path in the zip: %s" % p)
+        z.extractall(root, members)
+    return result
 
 
 # ---------------------------------------------------------------- network
@@ -316,9 +378,9 @@ class Fetcher:
             raise RuntimeError("%s: HTTP %s" % (url, status))
         return body
 
-    def file(self, url: str, dest_stem: str, referer: str) -> tuple[str, str]:
-        """Download url to dest_stem + its extension; returns (that path, the final URL)."""
-        folder = os.path.dirname(dest_stem) or "."
+    def file(self, url: str, folder: str, stem: str | None, referer: str) -> tuple[str, str]:
+        """Download url into folder, as stem + its extension (stem None: the name the server gives it),
+        not replacing an existing file ("name (2).zip"...). Returns (its path, the final URL)."""
         os.makedirs(folder, exist_ok=True)
         fd, part = tempfile.mkstemp(suffix=".part", dir=folder)
         os.close(fd)
@@ -339,8 +401,13 @@ class Fetcher:
             if "text/html" in ctype or head.lstrip()[:15].lower().startswith((b"<!doctype html", b"<html")):
                 raise RuntimeError("got a web page instead of a file (%s)" % final_url)
             with open(headers, encoding="latin-1") as f:
-                ext = file_extension(f.read(), final_url, head)
-            dest = dest_stem + ext
+                header_text = f.read()
+            ext = file_extension(header_text, final_url, head)
+            name = safe_name(stem) + ext if stem is not None else ""
+            if not name:
+                name = next((safe_name(n) for n in server_names(header_text, final_url) if "." in n), "")
+                name = name or "download" + ext
+            dest = free_path(os.path.join(folder, name))
             os.replace(part, dest)
             return dest, final_url
         finally:
@@ -375,8 +442,11 @@ def main() -> None:
         help="download at most N assets")
     ap.add_argument("--delay", type=float, default=DEFAULT_DELAY,
         help="seconds to wait between assets (default %g)" % DEFAULT_DELAY)
-    ap.add_argument("--extract", action="store_true",
-        help="also unzip each zip, into a folder next to it")
+    ap.add_argument("--no-extract", dest="extract", action="store_false",
+        help="keep the zips as they are (by default, each is also unzipped next to it: as is if it holds "
+             "one folder, else into a folder named like the zip)")
+    ap.add_argument("--original-names", action="store_true",
+        help="save each file under the name the site gives it, instead of the asset's name")
     ap.add_argument("--auth", default=AUTH,
         help="file with your Cookie and User-Agent headers (optional)")
     ap.add_argument("--rip-info", default=RIP_INFO,
@@ -408,7 +478,7 @@ def main() -> None:
     fetch = Fetcher(cookie, agent, args.timeout, debug_dir)
 
     try:
-        assets = game_assets(fetch.page(game_url, "game"), game_url)
+        assets, suffixes = game_assets(fetch.page(game_url, "game"), game_url)
     except (RuntimeError, PermissionError) as e:
         sys.exit("Could not load the game's page: %s" % e)
     if not assets:
@@ -450,11 +520,10 @@ def main() -> None:
             info, link = asset_info(fetch.page(asset.url, "asset-" + asset.asset_id, game_url), asset.url)
             if link is None:
                 raise RuntimeError("no download link on %s" % asset.url)
-            name = asset.name or info.get("name", "") or asset.asset_id
-            stem = os.path.join(out, safe_name(asset.section or "(no section)"), safe_name(name))
-            if any(os.path.exists(stem + e) for e in (".zip", ".png", ".glb", ".bin", ".7z", ".rar", ".gif")):
-                stem += " (%s)" % asset.asset_id   # (two assets with the same name)
-            path, url = fetch.file(link, stem, asset.url)
+            # the asset page's Name row, else the game page's link (both without the game's name)
+            name = clean_name([info.get("name", "")], suffixes) or asset.name or asset.asset_id
+            folder = os.path.join(out, safe_name(asset.section or "(no section)"))
+            path, url = fetch.file(link, folder, None if args.original_names else name, asset.url)
             size = os.path.getsize(path)
             print("  saved: %s (%s)" % (path, "%.1f MB" % (size / 1e6) if size >= 1e5
                                           else "%d KB" % (size // 1000) if size >= 1000 else "%d bytes" % size))
