@@ -363,20 +363,28 @@ def game_url_of(page: str) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("page", nargs="?", help="the game's page (default: the page line of tmr_rip.txt)")
-    ap.add_argument("--out", help="folder to save into (default: named after the game's page)")
+    ap.add_argument("page", nargs="?",
+        help="the game's page (default: the page line of tmr_rip.txt)")
+    ap.add_argument("--out",
+        help="folder to save into (default: named after the game's page)")
     ap.add_argument("--section", action="append", default=[], metavar="NAME",
-                    help="only the assets of this section (case-insensitive; repeatable)")
-    ap.add_argument("--dry-run", action="store_true", help="list the assets, download nothing")
-    ap.add_argument("--limit", type=int, default=0, help="download at most N assets")
+        help="only the assets of this section (case-insensitive; repeatable)")
+    ap.add_argument("--dry-run", action="store_true",
+        help="list the assets, download nothing")
+    ap.add_argument("--limit", type=int, default=0,
+        help="download at most N assets")
     ap.add_argument("--delay", type=float, default=DEFAULT_DELAY,
-                    help="seconds to wait between assets (default %g)" % DEFAULT_DELAY)
-    ap.add_argument("--extract", action="store_true", help="also unzip each zip, into a folder next to it")
-    ap.add_argument("--auth", default=AUTH, help="file with your Cookie and User-Agent headers (optional)")
-    ap.add_argument("--rip-info", default=RIP_INFO, help="where to find the page line, without a page argument")
+        help="seconds to wait between assets (default %g)" % DEFAULT_DELAY)
+    ap.add_argument("--extract", action="store_true",
+        help="also unzip each zip, into a folder next to it")
+    ap.add_argument("--auth", default=AUTH,
+        help="file with your Cookie and User-Agent headers (optional)")
+    ap.add_argument("--rip-info", default=RIP_INFO,
+        help="where to find the page line, without a page argument")
     ap.add_argument("--timeout", type=float, default=STALL_TIMEOUT,
-                    help="give up when nothing is received for this many seconds (default %d)" % STALL_TIMEOUT)
-    ap.add_argument("--debug", action="store_true", help="save the pages loaded, in <out>/%s/" % DEBUG_DIR)
+        help="give up when nothing is received for this many seconds (default %d)" % STALL_TIMEOUT)
+    ap.add_argument("--debug", action="store_true",
+        help="save the pages loaded, in <out>/%s/" % DEBUG_DIR)
     args = ap.parse_args()
 
     page = args.page

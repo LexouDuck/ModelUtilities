@@ -424,22 +424,30 @@ def page_message(body: str) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("prefix", nargs="?", default="", help="only folders starting with this path, e.g. ENEMY")
-    ap.add_argument("--table", default=TABLE)
-    ap.add_argument("--auth", default=AUTH, help="file with your Cookie and User-Agent headers")
+    ap.add_argument("prefix", nargs="?", default="",
+        help="only folders starting with this path, e.g. ENEMY")
+    ap.add_argument("--table", default=TABLE,
+        help="a TSV table describing each uploaded asset's name, section, and optionally notes (default %s)" % TABLE)
+    ap.add_argument("--auth", default=AUTH,
+        help="file with your Cookie and User-Agent headers")
     ap.add_argument("--rip-info", default=RIP_INFO,
-                    help="file with the game's page, IDs and sections (made by zip.sh --init)")
-    ap.add_argument("--dry-run", action="store_true", help="check every row and show what would be sent")
+        help="file with the game's page, IDs and sections (made by zip.sh --init)")
+    ap.add_argument("--dry-run", action="store_true",
+        help="check every row and show what would be sent")
     ap.add_argument("--offline", action="store_true",
-                    help="with --dry-run: don't load the upload page (all categories shown as new sections)")
-    ap.add_argument("--limit", type=int, default=0, help="stop after sending this many")
-    ap.add_argument("--delay", type=float, default=20, help="seconds between uploads (default 20)")
+        help="with --dry-run: don't load the upload page (all categories shown as new sections)")
+    ap.add_argument("--limit", type=int, default=0,
+        help="stop after sending this many")
+    ap.add_argument("--delay", type=float, default=20,
+        help="seconds between uploads (default 20)")
     ap.add_argument("--timeout", type=float, default=STALL_TIMEOUT,
-                    help="give up when nothing is sent or received for this many seconds, e.g. when the "
-                         "network is lost (default %d)" % STALL_TIMEOUT)
-    ap.add_argument("--notes", default=DEFAULT_NOTES, help="notes for every submission (a notes column overrides it)")
-    ap.add_argument("--notes-file", help="read --notes from a file")
-    ap.add_argument("--credits", default="", help="contributors for every submission")
+        help="give up when nothing is sent or received for this many seconds, e.g. when the network is lost (default %d)" % STALL_TIMEOUT)
+    ap.add_argument("--notes", default=DEFAULT_NOTES,
+        help="notes for every submission (a notes column in the table overrides it)")
+    ap.add_argument("--notes-file",
+        help="read --notes from a file")
+    ap.add_argument("--credits", default="",
+        help="contributors for every submission")
     args = ap.parse_args()
     if args.notes_file:
         with open(args.notes_file, encoding="utf-8") as f:
