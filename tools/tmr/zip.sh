@@ -1,7 +1,8 @@
 #!/bin/bash
 # Packages every model folder into a zip next to it with a readme.txt, ready for upload to The Models Resource.
 # The zip gets the .gltf/.bin, .dae, .obj/.mtl and .png files;
-# preview.glb (the site's in-browser preview) and the icons are uploaded separately, not zipped.
+# preview.glb (the site's in-browser preview) and the icons are uploaded separately, not zipped;
+# tmr_diffcheck.py's diff_summary.txt reports aren't zipped either.
 #
 # Run it from the root folder of the rip:
 #   cd output
@@ -204,7 +205,7 @@ read_rip_info() {
 zip_files() {
     find "$1" -type f \( -name '*.png' -o -name '*.gltf' -o -name '*.bin' -o -name '*.dae' \
         -o -name '*.obj' -o -name '*.mtl' -o -name '*.txt' \) \
-        ! -name preview.glb ! -name icon-small.png ! -name icon-large.png
+        ! -name preview.glb ! -name icon-small.png ! -name icon-large.png ! -name diff_summary.txt
 }
 
 # is_animated file: does this .gltf / .dae file contain animations?
@@ -381,7 +382,7 @@ END
     rm -f "$parent/$model.zip"
     ( cd "$parent" && zip -q -r "$model.zip" "$model/" \
         -i \*.png \*.gltf \*.bin \*.dae \*.obj \*.mtl \*.txt \
-        -x \*.blend \*/preview.glb \*/icon-small.png \*/icon-large.png )
+        -x \*.blend \*/preview.glb \*/icon-small.png \*/icon-large.png \*/diff_summary.txt )
     echo "$parent/$model.zip"
     zipped=$((zipped + 1))
 done < <(table_rows)
