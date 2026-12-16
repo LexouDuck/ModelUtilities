@@ -72,8 +72,9 @@ Info = Dict[str, str]                   # asset page's info table: lowercase lab
 class Asset(NamedTuple):
     asset_id: str
     url: str        # its page
-    name: str       # as shown on the game page
+    name: str       # as shown on the game page (cleaned up: see clean_name)
     section: str    # the game page's section it's in
+    raw_name: str = ""   # its link's whole text, as the first versions of this script named files
 
 
 class Link(NamedTuple):
@@ -232,11 +233,12 @@ def game_assets(page: str, game_url: str) -> tuple[list[Asset], set[str]]:
     found: dict[str, Asset] = {}
     for asset_id, url, link in links:
         name = clean_name(link.pieces, suffixes)
+        raw = " ".join(w for w in link.text.split() if w not in ICON_WORDS)
         old = found.get(asset_id)
         if old is None:
-            found[asset_id] = Asset(asset_id, url, name, link.section)
+            found[asset_id] = Asset(asset_id, url, name, link.section, raw)
         elif not old.name and name:   # (an image link first, then the name's link)
-            found[asset_id] = old._replace(name=name)
+            found[asset_id] = old._replace(name=name, raw_name=raw)
     return list(found.values()), suffixes
 
 
@@ -508,12 +510,65 @@ def game_url_of(page: str) -> str:
     return "%s://%s/%s/" % (u.scheme, u.netloc, "/".join(parts[:2]))
 
 
-def update_info(fetch: Fetcher, log: str, assets: list[Asset], game_url: str, delay: float) -> None:
-    """Add the uploader and submission date to the log's rows that don't have them, from the asset pages."""
+DOWNLOAD_EXTS = (".zip", ".png", ".glb", ".gltf", ".7z", ".rar", ".gif", ".bin")
+
+
+def find_download(out: str, asset: Asset, claimed: set[str]) -> str | None:
+    """An asset's download in out (its unzipped folder, or its file), found by the names the script
+    gives them: "<section>/<name>", or "<name> (2)"... for the next assets of the same name, or the
+    longer names of its first versions. None if there's none (that claimed doesn't hold)."""
+    folder = os.path.join(out, safe_name(asset.section or "(no section)"))
+    if not os.path.isdir(folder):
+        return None
+    for name in dict.fromkeys(n for n in (asset.name, asset.raw_name) if n):
+        stem = os.path.join(folder, safe_name(name))
+        n = 1
+        while True:
+            base = stem if n == 1 else "%s (%d)" % (stem, n)
+            found = [p for p in [base] + [base + e for e in DOWNLOAD_EXTS] if os.path.exists(p)]
+            if not found:
+                break
+            for p in found:
+                if os.path.abspath(p) not in claimed:
+                    return p
+            n += 1
+    return None
+
+
+def unlogged_downloads(out: str, log: str, assets: list[Asset]) -> list[tuple[Asset, str]]:
+    """The assets downloaded in out (found by find_download) that the log doesn't list:
+    [(asset, its folder or file)]."""
     rows = read_log(log)
+    logged = {r.get("asset_id") for r in rows}
+    claimed = {os.path.abspath(os.path.join(out, r.get("file", ""))) for r in rows if r.get("file")}
+    found: list[tuple[Asset, str]] = []
+    for asset in assets:
+        if asset.asset_id in logged:
+            continue
+        path = find_download(out, asset, claimed)
+        if path is not None:
+            claimed.add(os.path.abspath(path))
+            found.append((asset, path))
+    return found
+
+
+def update_info(fetch: Fetcher, out: str, log: str, assets: list[Asset], game_url: str, delay: float) -> None:
+    """Add the uploader and submission date to the log's rows that don't have them, from the asset pages;
+    and add rows for the assets downloaded in out that the log doesn't list (or for all, without a log)."""
+    rows = read_log(log)
+    added = unlogged_downloads(out, log, assets)
+    for asset, path in added:
+        rows.append({"asset_id": asset.asset_id, "section": asset.section, "name": asset.name,
+                     "file": os.path.relpath(path, out), "source": "", "time": ""})
+    if added and os.path.isfile(log):
+        print("%d downloaded asset(s) found in %s that %s doesn't list: adding them." % (len(added), out, DONE_LOG))
+    elif added:
+        print("%d downloaded asset(s) found in %s, without %s: recreating it." % (len(added), out, DONE_LOG))
     urls = {a.asset_id: a.url for a in assets}
     todo = [r for r in rows if not r.get("uploaded_by") and not r.get("submitted") and r.get("asset_id") in urls]
     print("%d downloaded asset(s) without uploader / date." % len(todo))
+    if added and not todo:
+        write_log(log, rows)
     for i, row in enumerate(todo):
         if i:
             time.sleep(delay)
@@ -591,7 +646,8 @@ def main() -> None:
              "as the downloads are")
     ap.add_argument("--update-info", action="store_true",
         help="download nothing: add the uploader and submission date of the assets already downloaded "
-             "to %s, where they're missing (from downloads made before they were recorded)" % DONE_LOG)
+             "to %s, where they're missing (from downloads made before they were recorded); and add the "
+             "assets downloaded in <out> that it doesn't list (or recreate it)" % DONE_LOG)
     ap.add_argument("--keep-zips", action="store_true",
         help="keep the zips once unzipped (by default they're deleted)")
     ap.add_argument("--original-names", action="store_true",
@@ -652,8 +708,13 @@ def main() -> None:
 
     log = os.path.join(out, DONE_LOG)
     if args.update_info:
-        update_info(fetch, log, assets, game_url, args.delay)
+        update_info(fetch, out, log, assets, game_url, args.delay)
         return
+    unlogged = unlogged_downloads(out, log, assets)
+    if unlogged:
+        sys.exit("%d asset(s) seem already downloaded in %s, but %s doesn't list them (e.g. %s).\n"
+                 "Run with --update-info first, to add them to it (or delete them to download them again)."
+                 % (len(unlogged), out, DONE_LOG, unlogged[0][1]))
     done = read_done(log)
     missing_info = sum(1 for row in read_log(log) if not row.get("uploaded_by") and not row.get("submitted"))
     if missing_info:
