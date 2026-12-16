@@ -13,9 +13,10 @@ Each asset is saved as <out>/<section>/<asset name>.<ext> (by default <out> is a
 after the game's page, e.g. finalfantasy9/), named after the asset page's Name, without the game's
 name that the site may add at the end ("Abadon", not "Abadon - Final Fantasy VIII"); with
 --original-names, under the name the site gives the file. Two assets with the same name in a
-section: "Abadon (2).zip". Each zip is also unzipped next to it: as is if it holds one folder,
-else into a folder named like the zip. Downloads are recorded in <out>/tmr_downloaded.tsv
-and skipped on the next run, so an interrupted batch can be resumed by running the script again,
+section: "Abadon (2).zip". Each zip is unzipped next to it (as is if it holds one folder, else
+into a folder named like the zip), then deleted (--keep-zips keeps it). Downloads are recorded
+in <out>/tmr_downloaded.tsv, with each asset's uploader and submission date, and skipped on the
+next run, so an interrupted batch can be resumed by running the script again,
 and running it again later only gets the assets added since.
 
 The site has no "download all" button (zipping a whole game on the server would be too heavy),
@@ -37,6 +38,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import html
+import io
 import os
 import re
 import sys
@@ -276,25 +278,75 @@ def safe_name(name: str) -> str:
     return name[:120] or "_"
 
 
+# tmr_downloaded.tsv's columns (file: what is kept of the download, relative to the log's folder:
+# the folder it was unzipped into, or the file)
+LOG_COLUMNS = ["asset_id", "section", "name", "file", "source", "time", "uploaded_by", "submitted"]
+Row = Dict[str, str]
+
+
+def read_log(path: str) -> list[Row]:
+    """tmr_downloaded.tsv's rows, as {column: value} (also from older logs, with fewer columns)."""
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    if not lines:
+        return []
+    header = lines[0].split("\t")
+    return [dict(zip(header, line.split("\t"))) for line in lines[1:] if line.strip()]
+
+
+def write_log(path: str, rows: list[Row]) -> None:
+    tmp = path + ".new"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\t".join(LOG_COLUMNS) + "\n")
+        for row in rows:
+            f.write("\t".join(row.get(c, "").replace("\t", " ") for c in LOG_COLUMNS) + "\n")
+    os.replace(tmp, path)
+
+
 def read_done(path: str) -> dict[str, str]:
     """The assets already downloaded: {asset id: file}."""
-    done: dict[str, str] = {}
-    if os.path.isfile(path):
-        with open(path, encoding="utf-8") as f:
-            for line in f.read().splitlines()[1:]:
-                cols = line.split("\t")
-                if len(cols) >= 4:
-                    done[cols[0]] = cols[3]
-    return done
+    return {row["asset_id"]: row.get("file", "") for row in read_log(path) if row.get("asset_id")}
 
 
-def log_done(path: str, asset: Asset, file: str, url: str) -> None:
-    new = not os.path.isfile(path)
-    with open(path, "a", encoding="utf-8") as f:
-        if new:
-            f.write("asset_id\tsection\tname\tfile\tsource\ttime\n")
-        f.write("\t".join([asset.asset_id, asset.section, asset.name, file, url,
-                           datetime.datetime.now().isoformat(timespec="seconds")]) + "\n")
+def log_done(path: str, row: Row) -> None:
+    """Add a row to the log (rewriting it if it has older columns)."""
+    with open(path, encoding="utf-8") if os.path.isfile(path) else io.StringIO() as f:
+        header = f.readline().rstrip("\n").split("\t")
+    if header == LOG_COLUMNS:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("\t".join(row.get(c, "").replace("\t", " ") for c in LOG_COLUMNS) + "\n")
+    else:
+        write_log(path, read_log(path) + [row])
+
+
+def find_log(folder: str) -> str | None:
+    """The tmr_downloaded.tsv of a folder or of one of its parent folders."""
+    d = os.path.abspath(folder)
+    while True:
+        if os.path.isfile(os.path.join(d, DONE_LOG)):
+            return os.path.join(d, DONE_LOG)
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
+def iso_date(text: str) -> str:
+    """The asset page's date ("September 21, 2025") as YYYY-MM-DD; as it is if it isn't one."""
+    text = " ".join(text.split())
+    for fmt in ("%B %d, %Y", "%b %d, %Y", "%Y-%m-%d", "%d %B %Y", "%B %d, %Y %I:%M %p", "%b %d, %Y %I:%M %p"):
+        try:
+            return datetime.datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            pass
+    return text
+
+
+def info_value(info: Info, *labels: str) -> str:
+    """The first of these rows of an asset page's info table that it has (lowercase labels)."""
+    return next((info[label] for label in labels if info.get(label)), "")
 
 
 def server_names(headers: str, url: str) -> list[str]:
@@ -456,27 +508,62 @@ def game_url_of(page: str) -> str:
     return "%s://%s/%s/" % (u.scheme, u.netloc, "/".join(parts[:2]))
 
 
-def unzip_all(folder: str) -> None:
-    """Unzip the zips in folder (and its subfolders) that aren't unzipped yet."""
+def update_info(fetch: Fetcher, log: str, assets: list[Asset], game_url: str, delay: float) -> None:
+    """Add the uploader and submission date to the log's rows that don't have them, from the asset pages."""
+    rows = read_log(log)
+    urls = {a.asset_id: a.url for a in assets}
+    todo = [r for r in rows if not r.get("uploaded_by") and not r.get("submitted") and r.get("asset_id") in urls]
+    print("%d downloaded asset(s) without uploader / date." % len(todo))
+    for i, row in enumerate(todo):
+        if i:
+            time.sleep(delay)
+        try:
+            info, _link = asset_info(fetch.page(urls[row["asset_id"]], "asset-" + row["asset_id"], game_url),
+                                     urls[row["asset_id"]])
+        except (RuntimeError, PermissionError) as e:
+            print("  STOPPED: %s" % e)
+            break
+        row["uploaded_by"] = info_value(info, "uploaded by", "uploader", "submitter", "submitted by")
+        row["submitted"] = iso_date(info_value(info, "submitted", "date", "date added", "uploaded"))
+        print("[%d/%d] %s: %s, %s" % (i + 1, len(todo), row.get("name") or row["asset_id"],
+                                       row["uploaded_by"] or "?", row["submitted"] or "?"))
+        write_log(log, rows)   # (after each: an interrupted run keeps what it got)
+
+
+def unzip_all(folder: str, keep_zips: bool = False) -> None:
+    """Unzip the zips in folder (and its subfolders) that aren't unzipped yet, then delete them
+    (unless keep_zips), and update tmr_downloaded.tsv's file column."""
     if not os.path.isdir(folder):
         sys.exit("No such folder: %s" % folder)
+    log = find_log(folder)
+    rows = read_log(log) if log else []
+    log_dir = os.path.dirname(log) if log else ""
     # (by name without the extension: "Abadon" before "Abadon (2)", as they were downloaded)
     zips = sorted((os.path.join(d, f) for d, _dirs, files in os.walk(folder) for f in files
                    if f.lower().endswith(".zip")),
                   key=lambda p: (os.path.dirname(p), os.path.splitext(os.path.basename(p))[0].lower()))
-    done = skipped = failed = 0
+    done = skipped = deleted = failed = 0
     for path in zips:
         try:
-            already = extracted_to(path)
-            if already:
+            target = extracted_to(path)
+            if target:
                 skipped += 1
-                continue
-            print("%s -> %s/" % (path, extract(path)))
-            done += 1
+            else:
+                target = extract(path)
+                print("%s -> %s/" % (path, target))
+                done += 1
+            if not keep_zips:
+                os.remove(path)
+                deleted += 1
+                for row in rows:   # (the log now points to the folder)
+                    if log and os.path.abspath(os.path.join(log_dir, row.get("file", ""))) == os.path.abspath(path):
+                        row["file"] = os.path.relpath(target, log_dir)
         except (OSError, ValueError, zipfile.BadZipFile) as e:
             print("%s: FAILED: %s" % (path, e))
             failed += 1
-    print("\n%d zip(s) unzipped, %d already unzipped, %d failed." % (done, skipped, failed))
+    if log and deleted:
+        write_log(log, rows)
+    print("\n%d zip(s) unzipped, %d already unzipped, %d deleted, %d failed." % (done, skipped, deleted, failed))
     if failed:
         sys.exit(1)
 
@@ -496,11 +583,17 @@ def main() -> None:
     ap.add_argument("--delay", type=float, default=DEFAULT_DELAY,
         help="seconds to wait between assets (default %g)" % DEFAULT_DELAY)
     ap.add_argument("--no-extract", dest="extract", action="store_false",
-        help="keep the zips as they are (by default, each is also unzipped next to it: as is if it holds "
-             "one folder, else into a folder named like the zip)")
+        help="keep the zips as they are (by default, each is unzipped next to it, as is if it holds "
+             "one folder, else into a folder named like the zip, then deleted)")
     ap.add_argument("--unzip-only", metavar="FOLDER",
         help="download nothing: unzip the zips in FOLDER (and its subfolders) that aren't unzipped yet, "
+             "then delete them (unless --keep-zips), "
              "as the downloads are")
+    ap.add_argument("--update-info", action="store_true",
+        help="download nothing: add the uploader and submission date of the assets already downloaded "
+             "to %s, where they're missing (from downloads made before they were recorded)" % DONE_LOG)
+    ap.add_argument("--keep-zips", action="store_true",
+        help="keep the zips once unzipped (by default they're deleted)")
     ap.add_argument("--original-names", action="store_true",
         help="save each file under the name the site gives it, instead of the asset's name")
     ap.add_argument("--auth", default=AUTH,
@@ -514,7 +607,7 @@ def main() -> None:
     args = ap.parse_args()
 
     if args.unzip_only:
-        unzip_all(args.unzip_only)
+        unzip_all(args.unzip_only, args.keep_zips)
         return
 
     page = args.page
@@ -558,7 +651,13 @@ def main() -> None:
         assets = [a for a in assets if a.section.lower() in wanted]
 
     log = os.path.join(out, DONE_LOG)
+    if args.update_info:
+        update_info(fetch, log, assets, game_url, args.delay)
+        return
     done = read_done(log)
+    missing_info = sum(1 for row in read_log(log) if not row.get("uploaded_by") and not row.get("submitted"))
+    if missing_info:
+        print("(%d downloaded asset(s) have no uploader / date in %s: --update-info adds them)" % (missing_info, log))
     todo = [a for a in assets if not (a.asset_id in done and os.path.exists(os.path.join(out, done[a.asset_id])))]
     print("%d to download, %d already downloaded." % (len(todo), len(assets) - len(todo)))
     if args.limit:
@@ -587,9 +686,21 @@ def main() -> None:
             size = os.path.getsize(path)
             print("  saved: %s (%s)" % (path, "%.1f MB" % (size / 1e6) if size >= 1e5
                                           else "%d KB" % (size // 1000) if size >= 1000 else "%d bytes" % size))
+            kept = path
             if args.extract and path.endswith(".zip"):
-                print("  extracted: %s/" % extract(path))
-            log_done(log, asset, os.path.relpath(path, out), url)
+                kept = extract(path)
+                if not args.keep_zips:
+                    os.remove(path)
+                print("  extracted: %s/%s" % (kept, "" if args.keep_zips else " (zip deleted)"))
+                if args.keep_zips:
+                    kept = path
+            log_done(log, {
+                "asset_id": asset.asset_id, "section": asset.section, "name": name,
+                "file": os.path.relpath(kept, out), "source": url,
+                "time": datetime.datetime.now().isoformat(timespec="seconds"),
+                "uploaded_by": info_value(info, "uploaded by", "uploader", "submitter", "submitted by"),
+                "submitted": iso_date(info_value(info, "submitted", "date", "date added", "uploaded")),
+            })
             got += 1
         except PermissionError as e:
             print("  STOPPED: %s" % e)
