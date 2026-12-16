@@ -16,9 +16,12 @@ taken as a header.
 Two folders (e.g. a model folder of your rip, and the same model downloaded by tmr_download.py):
   - each model format (.obj, .dae, .gltf/.glb, .fbx) is compared with the same format in the other
     folder, by modeldiff; formats that one folder has and the other doesn't are listed;
-  - textures (.png, .tga, .dds...) that one has and the other doesn't are listed, and those that
-    both have (by file name) but that differ;
-  - so are all the other files that one has and the other doesn't (.smd, .rda, .txt...).
+  - textures (.png, .tga, .dds...) are matched by file name, else by content: the same picture
+    under another name (even saved differently, e.g. by another program), else a similar picture
+    (e.g. at another resolution). Those that differ, or that only one folder has, are listed;
+  - so are all the other files that one has and the other doesn't (.smd, .rda, .txt...), those
+    with the same content under another name being listed as renamed.
+Pictures are compared with Pillow if it's installed, else PNGs only (other formats: by file).
 The files that are never uploaded (preview.glb, icon-small.png, icon-large.png, readme.txt, .blend,
 .zip, diff_summary.txt) are left out. Subfolders are included: files are matched by name.
 
@@ -39,6 +42,9 @@ from typing import Callable, Dict, List, NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODELDIFF = os.path.join(HERE, os.pardir, "modeldiff", "modeldiff.py")
+sys.path.insert(0, os.path.join(HERE, os.pardir, "modeldiff"))
+from modeldiff_lib import image_size as read_image_size  # noqa: E402  (modeldiff's image readers)
+from modeldiff_lib.images import Fingerprint, difference, fingerprint, same_picture  # noqa: E402
 SUMMARY = "diff_summary.txt"
 
 # model formats compared in folders: (name, extensions); .mtl / .bin files go with their model
@@ -131,15 +137,24 @@ def list_files(folder: str, summary_name: str) -> Files:
     return files
 
 
-def pair_names(names_a: list[str], names_b: list[str]) -> tuple[list[tuple[str, str]], list[str], list[str]]:
-    """Pair two lists of file names: same name, else same name without the extension, else the only
-    one of each, else the most similar names. Returns (pairs, names_a left, names_b left)."""
+def pair_names(names_a: list[str], names_b: list[str],
+               same: Callable[[str, str], bool] | None = None) -> tuple[list[tuple[str, str]], list[str], list[str]]:
+    """Pair two lists of file names: same name, else same name without the extension, else same
+    content (same(a, b)), else the only one of each, else the most similar names.
+    Returns (pairs, names_a left, names_b left)."""
     a, b = list(names_a), list(names_b)
     pairs: list[tuple[str, str]] = []
     keys: list[Callable[[str], str]] = [lambda n: n, lambda n: os.path.splitext(n)[0]]
     for key in keys:
         for x in list(a):
             y = next((y for y in b if key(y) == key(x)), None)
+            if y is not None:
+                pairs.append((x, y))
+                a.remove(x)
+                b.remove(y)
+    if same is not None:
+        for x in list(a):
+            y = next((y for y in b if same(x, y)), None)
             if y is not None:
                 pairs.append((x, y))
                 a.remove(x)
@@ -156,31 +171,94 @@ def pair_names(names_a: list[str], names_b: list[str]) -> tuple[list[tuple[str, 
     return pairs, a, b
 
 
-def file_note(path: str) -> str:
+def file_note(path: str, fp: Fingerprint | None = None) -> str:
     """A file's size (and an image's dimensions), for the report."""
     size = os.path.getsize(path)
     text = "%d KB" % round(size / 1000) if size >= 1000 else "%d bytes" % size
-    dims = image_size(path)
+    dims = fp.size if fp is not None and fp.size else image_size(path)
     return "%dx%d, %s" % (dims[0], dims[1], text) if dims else text
 
 
 def image_size(path: str) -> tuple[int, int] | None:
     """An image's (width, height), with modeldiff's reader (PNG, BMP, GIF, DDS, JPEG, TGA)."""
-    sys.path.insert(0, os.path.join(HERE, os.pardir, "modeldiff"))
-    try:
-        from modeldiff_lib import image_size as read_size
-    except ImportError:
-        return None
-    finally:
-        sys.path.pop(0)
     with open(path, "rb") as f:
-        size: tuple[int, int] | None = read_size(f.read(), path)
-    return size
+        return read_image_size(f.read(), path)
+
+
+_md5s: dict[str, str] = {}
+_fingerprints: dict[str, Fingerprint] = {}
 
 
 def md5(path: str) -> str:
-    with open(path, "rb") as f:
-        return hashlib.md5(f.read()).hexdigest()
+    if path not in _md5s:
+        with open(path, "rb") as f:
+            _md5s[path] = hashlib.md5(f.read()).hexdigest()
+    return _md5s[path]
+
+
+def image_fingerprint(path: str) -> Fingerprint:
+    if path not in _fingerprints:
+        with open(path, "rb") as f:
+            _fingerprints[path] = fingerprint(f.read())
+    return _fingerprints[path]
+
+
+def compare_textures(dir_a: str, files_a: Files, dir_b: str, files_b: Files) -> list[str]:
+    """Report lines for the textures of 2 folders: matched by name, else the same picture under another
+    name, else a similar picture; then those that only one folder has."""
+    out: list[str] = []
+    a = sorted(n for n in files_a if n.endswith(TEXTURES))
+    b = sorted(n for n in files_b if n.endswith(TEXTURES))
+
+    def fp_a(n: str) -> Fingerprint:
+        return image_fingerprint(os.path.join(dir_a, files_a[n]))
+
+    def fp_b(n: str) -> Fingerprint:
+        return image_fingerprint(os.path.join(dir_b, files_b[n]))
+
+    def note(x: str, y: str) -> str:
+        return "%s -> %s" % (file_note(os.path.join(dir_a, files_a[x]), fp_a(x)),
+                             file_note(os.path.join(dir_b, files_b[y]), fp_b(y)))
+
+    same = resaved = 0
+    # 1. same file name
+    for n in [n for n in a if n in b]:
+        a.remove(n)
+        b.remove(n)
+        fa, fb = fp_a(n), fp_b(n)
+        if same_picture(fa, fb):
+            same += 1
+            resaved += fa.file_md5 != fb.file_md5
+            continue
+        d = difference(fa, fb)
+        how = ("similar picture" if d is not None and d <= 0.04 else
+               "different picture" if fa.thumb is not None and fb.thumb is not None else "different file")
+        out.append('  ~ texture "%s": %s, %s' % (files_a[n], how, note(n, n)))
+    # 2. the same picture under another name
+    for x in list(a):
+        y = next((y for y in b if same_picture(fp_a(x), fp_b(y))), None)
+        if y is not None:
+            a.remove(x)
+            b.remove(y)
+            how = "same picture" + (", saved differently" if fp_a(x).file_md5 != fp_b(y).file_md5 else "")
+            out.append('  ~ renamed texture: "%s" -> "%s" (%s)' % (files_a[x], files_b[y], how))
+    # 3. a similar picture (another resolution, small edits...): the closest first
+    scored = sorted((d, x, y) for x in a for y in b
+                    for d in [difference(fp_a(x), fp_b(y))] if d is not None and d <= 0.04)
+    for d, x, y in scored:
+        if x in a and y in b:
+            a.remove(x)
+            b.remove(y)
+            out.append('  ~ texture "%s" -> "%s": similar picture, %s' % (files_a[x], files_b[y], note(x, y)))
+    if b:
+        out.insert(0, "  + textures:" + _names(b, files_b))
+    if a:
+        out.insert(1 if b else 0, "  - textures:" + _names(a, files_a))
+    if same:
+        out.append("  textures: %d the same%s" % (same, " (%d saved differently)" % resaved if resaved else ""))
+    elif resaved:
+        out.append("  textures: %d saved differently" % resaved)
+    return out
 
 
 def _names(names: list[str], files: Files) -> str:
@@ -194,42 +272,39 @@ def compare_folders(pair: Pair, folder: str, extra: List[str], summary_name: str
     files_a, files_b = list_files(pair.base, summary_name), list_files(pair.other, summary_name)
     out = ["--- %s%s" % (base, os.sep), "+++ %s%s" % (other, os.sep)]
     models: list[tuple[str, str]] = []
+    def same_file(x: str, y: str) -> bool:
+        return md5(os.path.join(pair.base, files_a[x])) == md5(os.path.join(pair.other, files_b[y]))
+
     # models, by format
     for fmt, exts in MODEL_FORMATS:
         a = [n for n in files_a if n.endswith(exts)]
         b = [n for n in files_b if n.endswith(exts)]
-        pairs, only_a, only_b = pair_names(a, b)
+        pairs, only_a, only_b = pair_names(a, b, same_file)
         models += [(os.path.normpath(os.path.join(base, files_a[x])), os.path.normpath(os.path.join(other, files_b[y])))
                    for x, y in pairs]
         if only_b:
             out.append("  + %s model%s:%s" % (fmt, "s" if len(only_b) > 1 else "", _names(only_b, files_b)))
         if only_a:
             out.append("  - %s model%s:%s" % (fmt, "s" if len(only_a) > 1 else "", _names(only_a, files_a)))
-    # textures
-    tex_a = {n for n in files_a if n.endswith(TEXTURES)}
-    tex_b = {n for n in files_b if n.endswith(TEXTURES)}
-    if tex_b - tex_a:
-        out.append("  + textures:" + _names(sorted(tex_b - tex_a), files_b))
-    if tex_a - tex_b:
-        out.append("  - textures:" + _names(sorted(tex_a - tex_b), files_a))
-    same = 0
-    for n in sorted(tex_a & tex_b):
-        path_a, path_b = os.path.join(pair.base, files_a[n]), os.path.join(pair.other, files_b[n])
-        if md5(path_a) == md5(path_b):
-            same += 1
-        else:
-            out.append("  ~ texture \"%s\": %s -> %s" % (files_a[n], file_note(path_a), file_note(path_b)))
-    if same:
-        out.append("  textures: %d the same" % same)
-    # the other files
-    def others(files: Files) -> set[str]:
-        return {n for n in files if not n.endswith(TEXTURES + COMPANIONS)
-                and not any(n.endswith(exts) for _f, exts in MODEL_FORMATS)}
+    out += compare_textures(pair.base, files_a, pair.other, files_b)
+
+    # the other files: by name, else the same content under another name
+    def others(files: Files) -> list[str]:
+        return sorted(n for n in files if not n.endswith(TEXTURES + COMPANIONS)
+                      and not any(n.endswith(exts) for _f, exts in MODEL_FORMATS))
     others_a, others_b = others(files_a), others(files_b)
-    if others_b - others_a:
-        out.append("  + other files:" + _names(sorted(others_b - others_a), files_b))
-    if others_a - others_b:
-        out.append("  - other files:" + _names(sorted(others_a - others_b), files_a))
+    only_b = [n for n in others_b if n not in others_a]
+    only_a = [n for n in others_a if n not in others_b]
+    for x in list(only_a):
+        y = next((y for y in only_b if same_file(x, y)), None)
+        if y is not None:
+            only_a.remove(x)
+            only_b.remove(y)
+            out.append('  ~ renamed file: "%s" -> "%s" (same content)' % (files_a[x], files_b[y]))
+    if only_b:
+        out.append("  + other files:" + _names(only_b, files_b))
+    if only_a:
+        out.append("  - other files:" + _names(only_a, files_a))
     if len(out) == 2:
         out.append("  same files")
     # each model format's comparison
