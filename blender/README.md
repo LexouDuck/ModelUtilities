@@ -143,8 +143,9 @@ It is enabled straight away and stays installed for every future session.
 
 ### Using it
 
-* **3D Viewport header** (top-right of the viewport, after the shading buttons): **Small** and **Large** buttons.
-  One click saves the icon. Hovering a button shows the exact file it will write.
+* **3D Viewport header** (top-right of the viewport, after the shading buttons): three icon buttons,
+  a camera (small icon), a camera with a frame (large icon) and a cube (preview.glb, see below).
+  One click saves the file. Hovering a button says what it does and the exact file it will write.
 * **Sidebar**: press **N** in the viewport and open the **TMR** tab.
   Same buttons, plus where the icons will go and the transparency switch.
 * **View menu** › *TMR Small Icon* / *TMR Large Icon*, and the search (**F3**, type "TMR").
@@ -166,7 +167,7 @@ To get the previous behaviour (full width, with extra space above and below), se
 
 Settings (sizes, file name suffixes, transparency and background colour, fitting to the viewport height or width, naming the icon after the texture folder or the `.blend` folder, hiding the header buttons): **Edit › Preferences › Add-ons › TMR Icons**.
 
-**preview.glb**: the **Export preview.glb** button (sidebar **TMR** tab, **View menu** › *TMR preview.glb*, or **F3**)
+**preview.glb**: the **Export preview.glb** button (cube in the viewport header, sidebar **TMR** tab, **View menu** › *TMR preview.glb*, or **F3**)
 saves the file for the site's 3D preview, in the model's folder (where `tools/tmr/zip.sh` expects it):
 
 * the visible meshes as they are in the viewport at the current frame: posed, shape keys mixed, modifiers applied;

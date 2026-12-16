@@ -33,8 +33,8 @@ the suffixes, without their leading "_":
     -> <...>/Pylon/icon-small.png
     -> <...>/Pylon/icon-large.png
 
-Buttons: 3D Viewport header ("Small" / "Large"), the sidebar "TMR" tab (N key), the View menu,
-and the operator search (F3: "TMR icon").
+Buttons: 3D Viewport header (icons: camera = small icon, camera with a frame = large icon,
+cube = preview.glb), the sidebar "TMR" tab (N key), the View menu, and the operator search (F3: "TMR").
 
 "Export preview.glb" (sidebar, View menu, F3) also saves the site's 3D preview: the visible meshes
 as they are in the viewport (posed, shape keys mixed, modifiers applied), frozen: no animations, no
@@ -132,7 +132,7 @@ class TMRICONS_Preferences(bpy.types.AddonPreferences):
         default='HEIGHT')
     show_header_buttons: BoolProperty(
         name="Buttons in the 3D Viewport Header", default=True,
-        description="Show the Small / Large icon buttons in the 3D Viewport header")
+        description="Show the small icon, large icon and preview.glb buttons in the 3D Viewport header")
 
     def draw(self, context: bpy.types.Context) -> None:
         layout = self.layout
@@ -754,13 +754,22 @@ class TMRICONS_OT_export_preview(bpy.types.Operator):
 
 # --------------------------------------------------------------------------- UI
 
+# the viewport header's icon buttons: small icon, large icon, preview.glb
+HEADER_ICONS = ('CAMERA_DATA', 'VIEW_CAMERA', 'MESH_CUBE')
+
+
 def draw_buttons(layout: bpy.types.UILayout, compact: bool = False) -> None:
+    """The buttons: "Small Icon" / "Large Icon", or in the header (compact), icons only for both and
+    for preview.glb (their tooltips say what they do and which file they write)."""
     row = layout.row(align=True)
-    op = row.operator(TMRICONS_OT_render_icon.bl_idname,
-                      text="Small" if compact else "Small Icon", icon='RESTRICT_RENDER_OFF')
+    if compact:
+        for size, icon in (('SMALL', HEADER_ICONS[0]), ('LARGE', HEADER_ICONS[1])):
+            row.operator(TMRICONS_OT_render_icon.bl_idname, text="", icon=icon).size = size
+        row.operator(TMRICONS_OT_export_preview.bl_idname, text="", icon=HEADER_ICONS[2])
+        return
+    op = row.operator(TMRICONS_OT_render_icon.bl_idname, text="Small Icon", icon='RESTRICT_RENDER_OFF')
     op.size = 'SMALL'
-    op = row.operator(TMRICONS_OT_render_icon.bl_idname,
-                      text="Large" if compact else "Large Icon")
+    op = row.operator(TMRICONS_OT_render_icon.bl_idname, text="Large Icon")
     op.size = 'LARGE'
 
 
@@ -775,12 +784,11 @@ def draw_header(self: bpy.types.Header, context: bpy.types.Context) -> None:
 def draw_view_menu(self: bpy.types.Menu, context: bpy.types.Context) -> None:
     layout = self.layout
     layout.separator()
-    op = layout.operator(TMRICONS_OT_render_icon.bl_idname, text="TMR Small Icon",
-                         icon='RESTRICT_RENDER_OFF')
+    op = layout.operator(TMRICONS_OT_render_icon.bl_idname, text="TMR Small Icon", icon=HEADER_ICONS[0])
     op.size = 'SMALL'
-    op = layout.operator(TMRICONS_OT_render_icon.bl_idname, text="TMR Large Icon")
+    op = layout.operator(TMRICONS_OT_render_icon.bl_idname, text="TMR Large Icon", icon=HEADER_ICONS[1])
     op.size = 'LARGE'
-    layout.operator(TMRICONS_OT_export_preview.bl_idname, text="TMR preview.glb", icon='EXPORT')
+    layout.operator(TMRICONS_OT_export_preview.bl_idname, text="TMR preview.glb", icon=HEADER_ICONS[2])
 
 
 class TMRICONS_PT_panel(bpy.types.Panel):
@@ -795,7 +803,7 @@ class TMRICONS_PT_panel(bpy.types.Panel):
         col = layout.column()
         col.scale_y = 1.4
         draw_buttons(col)
-        col.operator(TMRICONS_OT_export_preview.bl_idname, icon='EXPORT')
+        col.operator(TMRICONS_OT_export_preview.bl_idname, icon=HEADER_ICONS[2])
         if prefs is None:
             return
         paths = [icon_path_for(context, prefs, size) for size in ('SMALL', 'LARGE')]
