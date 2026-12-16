@@ -35,6 +35,11 @@ the suffixes, without their leading "_":
 
 Buttons: 3D Viewport header ("Small" / "Large"), the sidebar "TMR" tab (N key), the View menu,
 and the operator search (F3: "TMR icon").
+
+"Export preview.glb" (sidebar, View menu, F3) also saves the site's 3D preview: the visible meshes
+as they are in the viewport (posed, shape keys mixed, modifiers applied), frozen: no animations, no
+skeleton, no cameras or lights, with the textures inside the file. It's saved as preview.glb in the
+model's folder (the folder of the texture / .blend / imported model file), where zip.sh expects it.
 """
 
 import os
@@ -641,6 +646,112 @@ class TMRICONS_OT_render_icon(bpy.types.Operator):
         return {'FINISHED'}
 
 
+# --------------------------------------------------------------------------- preview.glb
+
+PREVIEW = "preview.glb"
+PREVIEW_TYPES = {'MESH', 'CURVE', 'SURFACE', 'META', 'FONT'}   # what gets exported (as meshes)
+
+
+def preview_path(context: bpy.types.Context, prefs: TMRICONS_Preferences) -> str | None:
+    """preview.glb in the model's folder (the folder of the icons named "icon-small.png"), or None."""
+    return icon_path(context, "_" + PREVIEW, prefs.name_from, simple=True)
+
+
+def export_preview_glb(context: bpy.types.Context, path: str) -> str | None:
+    """Export the visible meshes, frozen in their current state, as a standalone .glb.
+    Returns None on success, or an error message."""
+    view_layer = context.view_layer
+    objects = [ob for ob in view_layer.objects if ob.type in PREVIEW_TYPES and ob.visible_get()]
+    if not objects:
+        return "no visible mesh to export"
+    model = imported_model_path(context)
+    if model and os.path.abspath(model) == os.path.abspath(path):
+        return f"{path} is the model file itself: not overwriting it"
+    selected = [ob for ob in view_layer.objects if ob.select_get()]
+    active = view_layer.objects.active
+    mode = context.object.mode if context.object else 'OBJECT'
+    options: dict[str, Any] = dict(
+        filepath=path, export_format='GLB',        # one file, with the textures inside
+        use_selection=True,                          # only the visible meshes (no armatures, cameras...)
+        export_apply=True,                           # modifiers applied: the current pose, frozen
+        export_current_frame=True,                   # (not the first frame of the animation)
+        export_animations=False, export_skins=False, export_morph=False,
+        export_cameras=False, export_lights=False, export_extras=False,
+        export_yup=True, export_image_format='AUTO', export_materials='EXPORT',
+        will_save_settings=False)
+    known = bpy.ops.export_scene.gltf.get_rna_type().properties.keys()
+    try:
+        if mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+        for ob in selected:
+            ob.select_set(False)
+        for ob in objects:
+            ob.select_set(True)
+        view_layer.objects.active = objects[0]
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        result = bpy.ops.export_scene.gltf(**{k: v for k, v in options.items() if k in known})
+        if 'FINISHED' not in result:
+            return "the glTF exporter didn't finish"
+    except (RuntimeError, OSError) as e:
+        return str(e).strip().splitlines()[-1] if str(e).strip() else type(e).__name__
+    finally:
+        for ob in objects:
+            ob.select_set(False)
+        for ob in selected:
+            ob.select_set(True)
+        view_layer.objects.active = active
+        if mode != 'OBJECT' and active is not None:
+            bpy.ops.object.mode_set(mode=mode)
+    return None
+
+
+class TMRICONS_OT_export_preview(bpy.types.Operator):
+    bl_idname = "tmr_icons.export_preview"
+    bl_label = "Export preview.glb"
+    bl_description = ("Save the visible meshes as preview.glb, for the site's 3D preview: frozen as they are "
+                      "in the viewport (no animations, no skeleton), with the textures inside the file")
+    bl_options = {'REGISTER'}
+
+    filepath: StringProperty(subtype='FILE_PATH', options={'HIDDEN', 'SKIP_SAVE'})
+    filter_glob: StringProperty(default="*.glb", options={'HIDDEN', 'SKIP_SAVE'})
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return context.view_layer is not None
+
+    @classmethod
+    def description(cls, context: bpy.types.Context, properties: Any) -> str:
+        prefs = get_prefs(context)
+        path = preview_path(context, prefs) if prefs is not None else None
+        return cls.bl_description + ".\nSaves to: " + (path or "(asks where to save it)")
+
+    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> OperatorResult:
+        prefs = get_prefs(context)
+        if not self.filepath and (prefs is None or preview_path(context, prefs) is None):
+            self.filepath = PREVIEW
+            context.window_manager.fileselect_add(self)
+            return {'RUNNING_MODAL'}
+        return self.execute(context)
+
+    def execute(self, context: bpy.types.Context) -> OperatorResult:
+        prefs = get_prefs(context)
+        path = bpy.path.abspath(self.filepath) if self.filepath else (
+            preview_path(context, prefs) if prefs is not None else None)
+        if path is None:
+            self.report({'ERROR'}, "Can't tell where to save preview.glb: the model has no texture files, "
+                                   "the .blend file is not saved, and the imported file is unknown")
+            return {'CANCELLED'}
+        if not path.lower().endswith(".glb"):
+            path += ".glb"
+        err = export_preview_glb(context, path)
+        if err:
+            self.report({'ERROR'}, f"preview.glb not saved: {err}")
+            return {'CANCELLED'}
+        print(f"Saved preview as {path}")
+        self.report({'INFO'}, f"Saved preview as {path}")
+        return {'FINISHED'}
+
+
 # --------------------------------------------------------------------------- UI
 
 def draw_buttons(layout: bpy.types.UILayout, compact: bool = False) -> None:
@@ -669,6 +780,7 @@ def draw_view_menu(self: bpy.types.Menu, context: bpy.types.Context) -> None:
     op.size = 'SMALL'
     op = layout.operator(TMRICONS_OT_render_icon.bl_idname, text="TMR Large Icon")
     op.size = 'LARGE'
+    layout.operator(TMRICONS_OT_export_preview.bl_idname, text="TMR preview.glb", icon='EXPORT')
 
 
 class TMRICONS_PT_panel(bpy.types.Panel):
@@ -683,6 +795,7 @@ class TMRICONS_PT_panel(bpy.types.Panel):
         col = layout.column()
         col.scale_y = 1.4
         draw_buttons(col)
+        col.operator(TMRICONS_OT_export_preview.bl_idname, icon='EXPORT')
         if prefs is None:
             return
         paths = [icon_path_for(context, prefs, size) for size in ('SMALL', 'LARGE')]
@@ -693,6 +806,11 @@ class TMRICONS_PT_panel(bpy.types.Panel):
             col.label(text=os.path.dirname(paths[0]), icon='FILE_FOLDER')
             for path in paths:
                 col.label(text=os.path.basename(path), icon='FILE_IMAGE')
+            preview = preview_path(context, prefs)
+            if preview and os.path.dirname(preview) != os.path.dirname(paths[0]):
+                col.label(text=os.path.dirname(preview), icon='FILE_FOLDER')
+            if preview:
+                col.label(text=os.path.basename(preview), icon='FILE_3D')
         else:
             col.label(text="(asks where to save: no texture,", icon='QUESTION')
             col.label(text=" unsaved .blend, unknown imported file)")
@@ -718,6 +836,7 @@ class TMRICONS_PT_panel(bpy.types.Panel):
 classes = (
     TMRICONS_Preferences,
     TMRICONS_OT_render_icon,
+    TMRICONS_OT_export_preview,
     TMRICONS_PT_panel,
 )
 

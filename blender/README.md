@@ -166,6 +166,13 @@ To get the previous behaviour (full width, with extra space above and below), se
 
 Settings (sizes, file name suffixes, transparency and background colour, fitting to the viewport height or width, naming the icon after the texture folder or the `.blend` folder, hiding the header buttons): **Edit › Preferences › Add-ons › TMR Icons**.
 
+**preview.glb**: the **Export preview.glb** button (sidebar **TMR** tab, **View menu** › *TMR preview.glb*, or **F3**)
+saves the file for the site's 3D preview, in the model's folder (where `tools/tmr/zip.sh` expects it):
+
+* the visible meshes as they are in the viewport at the current frame: posed, shape keys mixed, modifiers applied;
+* frozen: no animations, no skeleton or skinning, no shape keys, no cameras or lights;
+* standalone: the textures are inside the `.glb`.
+
 Other ways to use it, if you prefer:
 
 * **Keyboard shortcut**: right-click either button › **Assign Shortcut**, then press the keys.
